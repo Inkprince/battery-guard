@@ -34,14 +34,11 @@ ctx.setStrokeColor(rgb(0xF5F5F5)); ctx.setLineWidth(30); ctx.strokePath()
 ctx.addPath(CGPath(roundedRect: CGRect(x: 752, y: 450, width: 42, height: 124), cornerWidth: 18, cornerHeight: 18, transform: nil))
 ctx.setFillColor(rgb(0xF5F5F5)); ctx.fillPath()
 
-// Charge level in accent blue with a soft glow.
+// Charge level in accent blue.
 let inner = body.insetBy(dx: 40, dy: 40)
 let fill = CGRect(x: inner.minX, y: inner.minY, width: inner.width * 0.62, height: inner.height)
-ctx.saveGState()
-ctx.setShadow(offset: .zero, blur: 40, color: rgb(0x3B82F6, 0.7))
 ctx.addPath(CGPath(roundedRect: fill, cornerWidth: 26, cornerHeight: 26, transform: nil))
 ctx.setFillColor(rgb(0x3B82F6)); ctx.fillPath()
-ctx.restoreGState()
 
 // Shutdown level marker at 20%.
 let markerX = inner.minX + inner.width * 0.2

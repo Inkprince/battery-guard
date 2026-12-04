@@ -144,7 +144,6 @@ struct BatteryRing: View {
                 .trim(from: 0, to: CGFloat(percent) / 100)
                 .stroke(color, style: StrokeStyle(lineWidth: 12, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .shadow(color: color.opacity(0.35), radius: 8)
                 .animation(.easeOut(duration: 0.4), value: percent)
             if armed {
                 // Marker where the shutdown happens.
