@@ -1,0 +1,160 @@
+<p align="center">
+  <img src="docs/icon.png" width="128" alt="Battery Guard icon">
+</p>
+
+<h1 align="center">Battery Guard</h1>
+
+<p align="center">
+  A macOS app that shuts your Mac down cleanly when the battery drops to a level you choose,
+  instead of letting it die at 0% with unsaved work.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Inkprince/battery-guard/releases/latest">Download</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="#how-it-works">How it works</a>
+</p>
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+## Why
+
+macOS only forces a shutdown when the battery is nearly empty, and by then a sudden power loss can
+corrupt open files or leave apps in a bad state. Battery Guard lets you pick a safer level
+(anywhere from 5% to 50%), gives you a visible countdown to plug in, and then shuts down normally.
+
+## Features
+
+- **Shutdown at your level.** Choose any threshold from 5% to 50%. It only applies while the Mac
+  runs on battery.
+- **Warning countdown.** A floating panel appears over every window with a timer
+  (15 s to 5 min). Plug in the charger and the shutdown is cancelled.
+- **Snooze.** Skip shutdowns for 10 minutes or an hour when you know what you're doing.
+- **Keeps working when the app is closed.** The shutdown is handled by a small launchd job, so it
+  still protects you if you quit the app.
+- **Battery health.** Capacity against design capacity, cycle count, and voltage, read straight
+  from the battery controller.
+- **Activity log.** Every warning, cancelled shutdown, and shutdown, with timestamps.
+- **Menu bar control.** Battery level, protection status, and the threshold slider in one click.
+- **Open at login.**
+
+| Countdown | Menu bar |
+| --- | --- |
+| ![Countdown panel](docs/screenshots/countdown.png) | ![Menu bar panel](docs/screenshots/menubar.png) |
+
+![Settings](docs/screenshots/settings.png)
+
+## Requirements
+
+- macOS 14 Sonoma or later
+- Apple silicon Mac (the build targets `arm64`)
+
+## Install
+
+1. Download `Battery-Guard.zip` from the [latest release](https://github.com/Inkprince/battery-guard/releases/latest)
+   and unzip it.
+2. Move **Battery Guard.app** to `/Applications`.
+3. The app is ad-hoc signed, not notarized, so macOS blocks it the first time. Either right-click
+   the app and choose **Open**, or run:
+
+   ```sh
+   xattr -dr com.apple.quarantine "/Applications/Battery Guard.app"
+   ```
+
+4. Open the app and click **Install helper**. macOS asks for your administrator password once.
+
+## Build from source
+
+You need the Xcode command line tools (`xcode-select --install`). There's no Xcode project; the
+build script calls `swiftc` directly.
+
+```sh
+git clone https://github.com/Inkprince/battery-guard.git
+cd battery-guard
+./build.sh            # builds "build/Battery Guard.app"
+./build.sh --install  # builds and copies it to /Applications
+```
+
+`build.sh` compiles the Swift sources, copies the helper scripts into the app bundle, draws the
+app icon with `scripts/make-icon.swift`, and ad-hoc signs the result.
+
+## How it works
+
+An ordinary app can't shut the Mac down by itself, so Battery Guard is split in two:
+
+```
+┌──────────────────────────┐   settings.conf    ┌──────────────────────────────┐
+│  Battery Guard.app       │ ─────────────────▶ │  battery-shutdown.sh (root)  │
+│  SwiftUI, runs as you    │                    │  launchd, every 30 seconds   │
+│                          │ ◀───────────────── │                              │
+│  dashboard, settings,    │   countdown state  │  reads pmset, counts down,   │
+│  countdown panel, log    │   + log file       │  runs shutdown -h now        │
+└──────────────────────────┘                    └──────────────────────────────┘
+```
+
+1. The helper runs every 30 seconds (and when the Mac wakes) and reads the battery with `pmset`.
+2. On battery at or below your level, it writes a countdown to a state file and waits for the
+   warning time. The app reads that file and shows the countdown panel.
+3. Every 2 seconds during the countdown it checks again. Plugging in, snoozing, or turning
+   protection off cancels the shutdown.
+4. When the countdown ends, it runs `shutdown -h now`, so macOS closes apps the usual way.
+
+The app never runs as root. It installs, updates, stops, and removes the helper through the
+standard macOS administrator prompt (`osascript ... with administrator privileges`) and talks to it
+only through files.
+
+### Files it creates
+
+| What | Path |
+| --- | --- |
+| Helper script | `/usr/local/libexec/battery-shutdown.sh` |
+| Launch job | `/Library/LaunchDaemons/com.fluxydev.battery-shutdown.plist` |
+| Settings | `/Library/Application Support/BatteryGuard/settings.conf` |
+| Countdown state | `/var/run/battery-guard.state` |
+| Log | `/var/log/battery-shutdown.log` |
+
+### Project layout
+
+```
+Sources/              SwiftUI app
+  BatteryGuardApp.swift   app entry point, menu bar item
+  BatteryMonitor.swift    live battery readings from IOKit
+  GuardController.swift   settings, helper status, install/remove, log parsing
+  CountdownPanel.swift    floating warning panel
+  DashboardView.swift, SettingsView.swift, ActivityView.swift, RootView.swift, Theme.swift
+  Snapshot.swift          renders every page to PNG (BatteryGuard --snapshot <dir>)
+helper/               root launchd job and its install, stop and uninstall scripts
+scripts/make-icon.swift draws the app icon
+build.sh              builds the .app bundle
+```
+
+### Testing the helper safely
+
+Run the helper by hand with a temporary settings file and `DRY_RUN=1`. It goes through the
+countdown and logs what it would do without shutting down:
+
+```sh
+printf 'enabled=1\nthreshold=50\ngrace=10\nsnooze_until=0\n' > /tmp/bg.conf
+BG_CONF=/tmp/bg.conf BG_STATE=/tmp/bg.state DRY_RUN=1 sh helper/battery-shutdown.sh
+```
+
+The helper only acts on battery power at or below the threshold (50% is the highest it accepts),
+so unplug the charger and test when the battery is at 50% or less.
+
+## Uninstall
+
+In the app, open **Settings → System helper → Remove**, then delete the app. Or by hand:
+
+```sh
+sudo sh "/Applications/Battery Guard.app/Contents/Resources/helper/uninstall.sh"
+rm -rf "/Applications/Battery Guard.app"
+```
+
+## Contributing
+
+Issues and pull requests are welcome. If you change `helper/battery-shutdown.sh`, bump its
+`VERSION=` line so the app offers installed users an update.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,39 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check helper scripts
+        run: for f in helper/*.sh; do sh -n "$f"; done
+
+      - name: Build app
+        run: ./build.sh
+
+      - name: Package
+        run: ditto -c -k --sequesterRsrc --keepParent "build/Battery Guard.app" Battery-Guard.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Battery-Guard
+          path: Battery-Guard.zip
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" Battery-Guard.zip \
+            --title "Battery Guard ${GITHUB_REF_NAME#v}" \
+            --notes "Download Battery-Guard.zip, unzip it and move Battery Guard.app to /Applications. Requires macOS 14+ on Apple silicon. The app is not notarized: right-click it and choose Open the first time. See the README for details."

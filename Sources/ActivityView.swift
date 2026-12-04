@@ -1,0 +1,159 @@
+import SwiftUI
+
+struct ActivityView: View {
+    @EnvironmentObject var guardian: GuardController
+
+    var body: some View {
+        PageScroll {
+            PageHeader(title: "Activity", subtitle: "Warnings, cancelled shutdowns and shutdowns from the helper log")
+
+            if guardian.events.isEmpty {
+                Surface {
+                    VStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 22))
+                            .foregroundStyle(Theme.textMuted)
+                        Text("Nothing yet")
+                            .font(Theme.font(13, .medium))
+                        Text("Events show up here once the battery reaches your shutdown level.")
+                            .font(Theme.font(12))
+                            .foregroundStyle(Theme.textMuted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(guardian.events.enumerated()), id: \.element.id) { index, event in
+                        EventRow(event: event)
+                        if index < guardian.events.count - 1 {
+                            Rectangle().fill(Theme.border).frame(height: 1)
+                        }
+                    }
+                }
+                .background(Theme.bgSurface)
+                .overlay(RoundedRectangle(cornerRadius: Theme.radiusMd).stroke(Theme.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMd))
+            }
+
+            HStack {
+                Chip(text: GuardController.logPath)
+                Spacer()
+                Button("Open log in Console") {
+                    NSWorkspace.shared.open([URL(fileURLWithPath: GuardController.logPath)],
+                                            withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Console.app"),
+                                            configuration: NSWorkspace.OpenConfiguration())
+                }
+                .cdButton()
+            }
+        }
+    }
+}
+
+struct EventRow: View {
+    let event: GuardController.LogEvent
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .foregroundStyle(color)
+                .frame(width: 18)
+            Text(event.message)
+                .font(Theme.font(13))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(2)
+            Spacer()
+            Text(event.date?.formatted(.dateTime.day().month(.abbreviated).hour().minute()) ?? "earlier")
+                .font(Theme.mono(11))
+                .foregroundStyle(Theme.textMuted)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private var icon: String {
+        switch event.kind {
+        case .shutdown: "power"
+        case .cancelled: "checkmark.circle"
+        case .warning: "exclamationmark.triangle"
+        case .other: "info.circle"
+        }
+    }
+
+    private var color: Color {
+        switch event.kind {
+        case .shutdown: Theme.danger
+        case .cancelled: Theme.success
+        case .warning: Theme.warning
+        case .other: Theme.textSecondary
+        }
+    }
+}
+
+struct AboutView: View {
+    var body: some View {
+        PageScroll {
+            PageHeader(title: "How it works", subtitle: "What runs on your Mac and where it lives")
+
+            Surface(title: "Why a helper") {
+                Text("macOS only forces a shutdown when the battery is nearly empty, and an ordinary app cannot shut the Mac down by itself. Battery Guard installs a small root job that does the shutdown, and this app controls it.")
+                    .font(Theme.font(13))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Surface(title: "What happens at your shutdown level") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Step(n: 1, text: "The helper checks the battery every 30 seconds and right after the Mac wakes.")
+                    Step(n: 2, text: "On battery at or below your level, it starts the warning countdown. This app shows a panel over every window.")
+                    Step(n: 3, text: "Plugging in the charger, snoozing or turning protection off stops the countdown.")
+                    Step(n: 4, text: "When the countdown ends, macOS shuts down normally.")
+                }
+            }
+
+            Surface(title: "Files") {
+                VStack(alignment: .leading, spacing: 8) {
+                    FileRow(label: "Helper", path: GuardController.scriptPath)
+                    FileRow(label: "Launch job", path: GuardController.plistPath)
+                    FileRow(label: "Settings", path: GuardController.confPath)
+                    FileRow(label: "Log", path: GuardController.logPath)
+                }
+            }
+        }
+    }
+}
+
+private struct Step: View {
+    let n: Int
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("\(n)")
+                .font(Theme.font(11, .semibold))
+                .frame(width: 20, height: 20)
+                .background(Theme.bgElevated)
+                .clipShape(Circle())
+            Text(text)
+                .font(Theme.font(13))
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct FileRow: View {
+    let label: String
+    let path: String
+
+    var body: some View {
+        HStack {
+            Text(label)
+                .font(Theme.font(13))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 90, alignment: .leading)
+            Chip(text: path)
+            Spacer()
+        }
+    }
+}
