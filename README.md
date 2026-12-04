@@ -5,8 +5,8 @@
 <h1 align="center">Battery Guard</h1>
 
 <p align="center">
-  A macOS app that shuts your Mac down cleanly when the battery drops to a level you choose,
-  instead of letting it die at 0% with unsaved work.
+  A macOS app that helps your MacBook battery last longer by shutting the Mac down cleanly
+  at 20%, or any level you choose, before the battery runs too low.
 </p>
 
 <p align="center">
@@ -19,9 +19,14 @@
 
 ## Why
 
-macOS only forces a shutdown when the battery is nearly empty, and by then a sudden power loss can
-corrupt open files or leave apps in a bad state. Battery Guard lets you pick a safer level
-(anywhere from 5% to 50%), gives you a visible countdown to plug in, and then shuts down normally.
+Lithium-ion batteries wear faster when they're regularly run down close to empty. Not letting a
+MacBook drop below about 20% is one of the simplest ways to keep its battery healthy for longer,
+but macOS won't do that for you. It only shuts down on its own when the battery is nearly dead.
+
+Battery Guard shuts your Mac down cleanly at the level you choose: 20% by default, or anywhere
+from 5% to 50%. You get a countdown first so you can plug in instead, and the Dashboard shows
+the battery's capacity and cycle count so you can see how it holds up over time. Shutting down
+before the battery is empty also means you don't lose unsaved work to a sudden power cut.
 
 ## Features
 
