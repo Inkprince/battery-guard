@@ -2,10 +2,27 @@ import SwiftUI
 
 struct ActivityView: View {
     @EnvironmentObject var guardian: GuardController
+    @State private var exportDocument: ActivityLogCSV?
+    @State private var isExporting = false
+    @State private var exportError: String?
 
     var body: some View {
         PageScroll {
             PageHeader(title: "Activity", subtitle: "Warnings, cancelled shutdowns and shutdowns from the helper log")
+
+            HStack {
+                Text("Latest \(guardian.events.count) events (up to 200)")
+                    .font(Theme.font(12))
+                    .foregroundStyle(Theme.textSecondary)
+                Spacer()
+                Button("Export CSV") {
+                    exportDocument = ActivityLogCSV(events: guardian.events)
+                    isExporting = true
+                }
+                .cdButton()
+                .disabled(guardian.events.isEmpty)
+                .help("Save the displayed events, newest first, with UTC timestamps.")
+            }
 
             if guardian.events.isEmpty {
                 Surface {
@@ -46,6 +63,20 @@ struct ActivityView: View {
                 }
                 .cdButton()
             }
+        }
+        .fileExporter(isPresented: $isExporting, document: exportDocument,
+                      contentType: .commaSeparatedText, defaultFilename: "Battery-Guard-Activity.csv") { result in
+            if case .failure(let error) = result {
+                exportError = error.localizedDescription
+            }
+        }
+        .alert("Could not export activity", isPresented: Binding(
+            get: { exportError != nil },
+            set: { if !$0 { exportError = nil } }
+        )) {
+            Button("OK", role: .cancel) { exportError = nil }
+        } message: {
+            Text(exportError ?? "")
         }
     }
 }
