@@ -18,6 +18,9 @@ jobs:
       - name: Check helper scripts
         run: for f in helper/*.sh; do sh -n "$f"; done
 
+      - name: Test activity export
+        run: sh scripts/test-activity-export.sh
+
       - name: Build app
         run: ./build.sh
 
