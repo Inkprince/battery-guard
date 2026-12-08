@@ -40,6 +40,8 @@ before the battery is empty also means you don't lose unsaved work to a sudden p
 - **Battery health.** Capacity against design capacity, cycle count, and voltage, read straight
   from the battery controller.
 - **Activity log.** Every warning, cancelled shutdown, and shutdown, with timestamps.
+- **Export activity.** Save the latest 200 displayed events as a CSV from the Activity page,
+  with UTC timestamps, event types, and messages, newest first.
 - **Menu bar control.** Battery level, protection status, and the threshold slider in one click.
 - **Open at login.**
 
@@ -159,6 +161,9 @@ rm -rf "/Applications/Battery Guard.app"
 
 Issues and pull requests are welcome. If you change `helper/battery-shutdown.sh`, bump its
 `VERSION=` line so the app offers installed users an update.
+
+Run `sh scripts/test-activity-export.sh` to check the activity CSV format and escaping without
+installing or running the shutdown helper.
 
 ## License
 
