@@ -105,6 +105,7 @@ struct EventRow: View {
     private var icon: String {
         switch event.kind {
         case .shutdown: "power"
+        case .slept: "moon"
         case .cancelled: "checkmark.circle"
         case .warning: "exclamationmark.triangle"
         case .other: "info.circle"
@@ -114,6 +115,7 @@ struct EventRow: View {
     private var color: Color {
         switch event.kind {
         case .shutdown: Theme.danger
+        case .slept: Theme.warning
         case .cancelled: Theme.success
         case .warning: Theme.warning
         case .other: Theme.textSecondary
@@ -138,7 +140,8 @@ struct AboutView: View {
                     Step(n: 1, text: "The helper checks the battery every 30 seconds and right after the Mac wakes.")
                     Step(n: 2, text: "On battery at or below your level, it starts the warning countdown. This app shows a panel over every window.")
                     Step(n: 3, text: "Plugging in the charger, snoozing or turning protection off stops the countdown.")
-                    Step(n: 4, text: "When the countdown ends, macOS shuts down normally.")
+                    Step(n: 4, text: "When the countdown ends, your apps are asked to quit, so they can save or ask about unsaved work. Then the Mac shuts down.")
+                    Step(n: 5, text: "If an app stays open, the Mac sleeps instead. Sleep keeps unsaved work.")
                 }
             }
 
@@ -160,6 +163,7 @@ struct AboutView: View {
                     FileRow(label: "Launch job", path: GuardController.plistPath)
                     FileRow(label: "Settings", path: GuardController.confPath)
                     FileRow(label: "Log", path: GuardController.logPath)
+                    FileRow(label: "Command", path: "~/Library/Application Support/BatteryGuard/bin/bguard")
                     FileRow(label: "Script", path: "~/Library/Application Support/BatteryGuard/before-shutdown.sh")
                 }
             }

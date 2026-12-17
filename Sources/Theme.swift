@@ -203,6 +203,8 @@ struct Segmented<T: Hashable>: View {
                 let selected = option.0 == selection
                 Text(option.1)
                     .font(Theme.font(12, .medium))
+                    .lineLimit(1)
+                    .fixedSize()
                     .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)

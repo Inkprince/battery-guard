@@ -22,6 +22,8 @@ struct ProcSample: Equatable {
     var footprint: UInt64 = 0
     var written: UInt64 = 0
     var cpuSeconds: Double = 0
+    /// Energy used since it started, in joules. Covers the CPU, not the GPU.
+    var joules: Double = 0
     /// Slowed down from outside with the background policy.
     var slowed = false
 
@@ -40,7 +42,8 @@ struct GroupKey: Hashable {
 
 func groupKey(for p: ProcSample) -> GroupKey {
     let path = p.ownerPath ?? p.path
-    let isInterpreter = path.contains("/Python.framework/")
+    // Apple's own Python is inside Xcode.app, but a script it runs is not Xcode.
+    let isInterpreter = path.contains("/Python.framework/") || path.contains("/Python3.framework/")
     if !isInterpreter, let bundle = outermostApp(in: path), !path.hasPrefix("/System/Library/") {
         let name = (bundle as NSString).lastPathComponent
         return GroupKey(kind: .app, id: bundle, name: String(name.dropLast(4)))
@@ -63,6 +66,8 @@ struct AppGroup: Identifiable, Equatable {
     var written: UInt64 = 0
     /// Share of one core, in percent. Nil until two samples exist.
     var cpu: Double?
+    /// CPU power since the previous sample. Nil until two samples exist.
+    var watts: Double?
 
     var id: GroupKey { key }
 }
@@ -196,6 +201,8 @@ struct DevService: Identifiable, Equatable {
     var ports: [Int]
     var use: Use
     var idleSeconds: Double = 0
+    /// CPU power since the previous sample, including everything it started.
+    var watts: Double = 0
 
     var id: ProcID { root }
 }

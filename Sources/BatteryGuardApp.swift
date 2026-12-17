@@ -3,6 +3,16 @@ import Combine
 import SwiftUI
 
 @main
+enum Main {
+    /// The same program is the app and, with --cli, the `bguard` command.
+    static func main() {
+        if CommandLine.arguments.dropFirst().first == "--cli" {
+            exit(CommandLineTool.run(Array(CommandLine.arguments.dropFirst(2))))
+        }
+        BatteryGuardApp.main()
+    }
+}
+
 struct BatteryGuardApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @AppStorage("showMenuBarItem") var showMenuBarItem = true
@@ -13,6 +23,7 @@ struct BatteryGuardApp: App {
                 .environmentObject(delegate.battery)
                 .environmentObject(delegate.guardian)
                 .environmentObject(delegate.resources)
+                .environmentObject(delegate.power)
                 .environmentObject(delegate.updater)
         }
         .windowStyle(.hiddenTitleBar)
@@ -24,6 +35,7 @@ struct BatteryGuardApp: App {
                 .environmentObject(delegate.battery)
                 .environmentObject(delegate.guardian)
                 .environmentObject(delegate.resources)
+                .environmentObject(delegate.power)
                 .environmentObject(delegate.updater)
         } label: {
             MenuBarLabel(battery: delegate.battery, guardian: delegate.guardian)
@@ -38,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let guardian = GuardController()
     // Snapshot mode shows sample data and never watches or changes processes.
     lazy var resources = snapshotDirectory() == nil ? ResourceMonitor(battery: battery) : .sample(battery: battery)
+    lazy var power = snapshotDirectory() == nil ? PowerMonitor(battery: battery) : .sample(battery: battery)
     let updater = Updater()
     private var countdownPanel: CountdownPanelController?
 
@@ -57,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         countdownPanel = CountdownPanelController(guardian: guardian)
         _ = resources
+        _ = power
+        Store.installTool()
         updater.start()
     }
 
@@ -104,6 +119,7 @@ struct MenuBarPanel: View {
     @EnvironmentObject var battery: BatteryMonitor
     @EnvironmentObject var guardian: GuardController
     @EnvironmentObject var resources: ResourceMonitor
+    @EnvironmentObject var power: PowerMonitor
     @EnvironmentObject var updater: Updater
     @Environment(\.openWindow) private var openWindow
 
@@ -146,6 +162,12 @@ struct MenuBarPanel: View {
                                  range: 5...50)
                     }
                 }
+            }
+
+            if let weak = power.weak { WeakChargerBanner(weak: weak) }
+            if let runway = power.runway(limit: guardian.protecting ? guardian.threshold : 0), !runway.reachesGoal {
+                Text("The battery won't last until your time. It is \(formatMinutes(runway.missingMinutes)) short.")
+                    .font(Theme.font(12)).foregroundStyle(Theme.warning)
             }
 
             if let alert = resources.alert {

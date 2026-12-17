@@ -3,6 +3,7 @@ import SwiftUI
 struct DashboardView: View {
     @EnvironmentObject var battery: BatteryMonitor
     @EnvironmentObject var guardian: GuardController
+    @EnvironmentObject var power: PowerMonitor
     @Binding var page: Page
 
     var body: some View {
@@ -11,7 +12,10 @@ struct DashboardView: View {
 
             if let countdown = guardian.countdown {
                 CountdownBanner(countdown: countdown)
+            } else if let session = power.session {
+                SessionCard(session: session)
             }
+            if let weak = power.weak { WeakChargerBanner(weak: weak) }
 
             HStack(alignment: .top, spacing: 16) {
                 Surface {
@@ -206,7 +210,7 @@ struct ProtectionCard: View {
         case .running:
             if !guardian.enabled { return "The helper is running but will not shut the Mac down." }
             if guardian.isSnoozed { return "No automatic shutdown until the snooze ends." }
-            return "Your Mac warns you, waits \(graceText(guardian.grace)), then shuts down if it is still on battery."
+            return "Your Mac warns you, waits \(graceText(guardian.grace)), \(guardian.closesApps ? "asks your apps to quit, " : "")then shuts down if it is still on battery."
         }
     }
 
@@ -245,7 +249,9 @@ struct CountdownBanner: View {
             HStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(Theme.danger)
-                Text("Battery at \(countdown.percent)%. Shutting down in \(left) s. Plug in the charger to cancel.")
+                Text(countdown.phase == .landing
+                    ? "Battery at \(countdown.percent)%. Closing apps. Plug in the charger to cancel."
+                    : "Battery at \(countdown.percent)%. Shutting down in \(left) s. Plug in the charger to cancel.")
                     .font(Theme.font(13, .medium))
                 Spacer()
                 Button("Snooze 10 min") { guardian.snooze(minutes: 10) }.cdButton(.danger)

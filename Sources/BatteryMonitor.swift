@@ -115,6 +115,51 @@ final class BatteryMonitor: ObservableObject {
     }
 }
 
+extension BatteryMonitor {
+    /// Level and power source, for the command line tool. BGUARD_FAKE_BATTERY
+    /// names a file such as "battery 24" that the tests use instead.
+    nonisolated static func level() -> (percent: Int, onBattery: Bool)? {
+        if let fake = ProcessInfo.processInfo.environment["BGUARD_FAKE_BATTERY"] {
+            let parts = ((try? String(contentsOfFile: fake, encoding: .utf8)) ?? "").split(whereSeparator: \.isWhitespace)
+            return parts.count == 2 ? Int(parts[1]).map { ($0, parts[0] == "battery") } : nil
+        }
+        let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
+        for source in IOPSCopyPowerSourcesList(info).takeRetainedValue() as [CFTypeRef] {
+            guard let d = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                  d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+                  let current = d[kIOPSCurrentCapacityKey] as? Int, let max = d[kIOPSMaxCapacityKey] as? Int, max > 0
+            else { continue }
+            return (Int((Double(current) / Double(max) * 100).rounded()), d[kIOPSPowerSourceStateKey] as? String != kIOPSACPowerValue)
+        }
+        return nil
+    }
+
+    /// Power going in and out right now, straight from the battery controller.
+    nonisolated static func powerReading() -> PowerReading? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        func value(_ key: String) -> Any? {
+            IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        }
+        // Negative numbers are stored as huge positive ones. int64Value turns them back.
+        guard let amps = (value("Amperage") as? NSNumber)?.int64Value, let volts = (value("Voltage") as? NSNumber)?.int64Value else { return nil }
+        let telemetry = value("PowerTelemetryData") as? [String: Any]
+        let load = (telemetry?["SystemLoad"] as? NSNumber)?.int64Value
+        let adapter = value("AdapterDetails") as? [String: Any]
+        return PowerReading(date: Date(), onAC: value("ExternalConnected") as? Bool ?? false,
+                            batteryWatts: Double(amps) * Double(volts) / 1e6,
+                            systemWatts: load.flatMap { $0 > 0 && $0 < 500_000 ? Double($0) / 1000 : nil },
+                            adapterWatts: (adapter?["Watts"] as? NSNumber)?.intValue)
+    }
+
+    /// Energy a full battery holds, in watt-hours.
+    var capacityWh: Double? {
+        guard let full = fullChargeCapacity, let voltage else { return nil }
+        return Double(full) / 1000 * voltage
+    }
+}
+
 func formatMinutes(_ minutes: Int) -> String {
     let h = minutes / 60, m = minutes % 60
     if h == 0 { return "\(m) min" }

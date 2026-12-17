@@ -24,6 +24,12 @@ jobs:
       - name: Test resource rules
         run: sh scripts/test-resources.sh
 
+      - name: Test power rules
+        run: sh scripts/test-power.sh
+
+      - name: Test helper
+        run: sh scripts/test-helper.sh
+
       - name: Test updater
         run: sh scripts/test-updater.sh
 
@@ -32,6 +38,9 @@ jobs:
           # A tag such as v1.2.0 becomes the app's version, which the updater reads.
           if [ "$GITHUB_REF_TYPE" = tag ]; then export APP_VERSION="${GITHUB_REF_NAME#v}"; fi
           ./build.sh
+
+      - name: Test jobs
+        run: sh scripts/test-jobs.sh
 
       - name: Package
         run: ditto -c -k --sequesterRsrc --keepParent "build/Battery Guard.app" Battery-Guard.zip

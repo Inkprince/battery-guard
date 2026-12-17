@@ -32,6 +32,8 @@ enum ResourceModelTests {
     }
 
     static func grouping() {
+        let apple = "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python"
+        expect(groupKey(for: proc(1, name: "Python", path: apple)).kind == .tool, "Python from the developer tools is not Xcode")
         let chrome = "/Applications/Google Chrome.app"
         let helper = proc(2, path: chrome + "/Contents/Frameworks/F.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/h")
         expect(groupKey(for: helper) == GroupKey(kind: .app, id: chrome, name: "Google Chrome"), "helpers belong to the outer app")

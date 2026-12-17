@@ -21,12 +21,15 @@ final class GuardController: ObservableObject {
     }
 
     struct Countdown: Equatable {
+        /// First the warning, then the open apps are asked to quit.
+        enum Phase { case warning, landing }
         let deadline: Date
         let percent: Int
+        var phase = Phase.warning
     }
 
     struct LogEvent: Identifiable, Equatable {
-        enum Kind { case warning, cancelled, shutdown, other }
+        enum Kind { case warning, cancelled, shutdown, slept, other }
         let id: Int
         let date: Date?
         let message: String
@@ -39,6 +42,13 @@ final class GuardController: ObservableObject {
     /// Runs the user's own script before an automatic shutdown.
     @Published var runsHook = false { didSet { if runsHook != oldValue { save() } } }
     @Published var hookTimeout = 30 { didSet { if hookTimeout != oldValue { save() } } }
+    /// Asks the open apps to quit before the shutdown.
+    @Published var closesApps = true { didSet { if closesApps != oldValue { save() } } }
+    @Published var landingTimeout = 60 { didSet { if landingTimeout != oldValue { save() } } }
+    /// Sleeps instead of shutting down when an app stays open.
+    @Published var sleepsWhenUnsaved = true { didSet { if sleepsWhenUnsaved != oldValue { save() } } }
+    @Published var coversWeakCharger = true { didSet { if coversWeakCharger != oldValue { save() } } }
+    @Published var lidGuard = false { didSet { if lidGuard != oldValue { save() } } }
     @Published private(set) var snoozeUntil: Date?
 
     @Published private(set) var helperStatus = HelperStatus.notInstalled
@@ -92,6 +102,11 @@ final class GuardController: ObservableObject {
         if let v = values["grace"], (10...600).contains(v) { grace = v }
         if let v = values["hook"] { runsHook = v == 1 }
         if let v = values["hook_timeout"], (5...120).contains(v) { hookTimeout = v }
+        if let v = values["landing"] { closesApps = v == 1 }
+        if let v = values["landing_timeout"], (10...300).contains(v) { landingTimeout = v }
+        if let v = values["unsaved_sleeps"] { sleepsWhenUnsaved = v == 1 }
+        if let v = values["weak_charger"] { coversWeakCharger = v == 1 }
+        if let v = values["lid_guard"] { lidGuard = v == 1 }
         if let v = values["snooze_until"], v > 0 { snoozeUntil = Date(timeIntervalSince1970: TimeInterval(v)) }
     }
 
@@ -99,6 +114,8 @@ final class GuardController: ObservableObject {
         guard !loading else { return }
         let snooze = isSnoozed ? Int(snoozeUntil!.timeIntervalSince1970) : 0
         let text = "enabled=\(enabled ? 1 : 0)\nthreshold=\(threshold)\ngrace=\(grace)\nsnooze_until=\(snooze)\nhook=\(runsHook ? 1 : 0)\nhook_timeout=\(hookTimeout)\n"
+            + "landing=\(closesApps ? 1 : 0)\nlanding_timeout=\(landingTimeout)\nunsaved_sleeps=\(sleepsWhenUnsaved ? 1 : 0)\n"
+            + "weak_charger=\(coversWeakCharger ? 1 : 0)\nlid_guard=\(lidGuard ? 1 : 0)\n"
         writer.save(text) { [weak self] error in
             Task { @MainActor in self?.lastError = "Could not save settings: \(error.localizedDescription)" }
         }
@@ -171,10 +188,11 @@ final class GuardController: ObservableObject {
     private static func readCountdown() -> Countdown? {
         guard let text = try? String(contentsOfFile: statePath, encoding: .utf8) else { return nil }
         let parts = text.split(whereSeparator: \.isWhitespace)
-        guard parts.count >= 3, parts[0] == "countdown",
+        guard parts.count >= 3, parts[0] == "countdown" || parts[0] == "landing",
               let deadline = TimeInterval(parts[1]), let pct = Int(parts[2])
         else { return nil }
-        return Countdown(deadline: Date(timeIntervalSince1970: deadline), percent: pct)
+        return Countdown(deadline: Date(timeIntervalSince1970: deadline), percent: pct,
+                         phase: parts[0] == "landing" ? .landing : .warning)
     }
 
     func refreshHelperStatus() {
@@ -239,6 +257,7 @@ final class GuardController: ObservableObject {
             }
             let kind: LogEvent.Kind =
                 message.contains("Shutting down now") ? .shutdown :
+                message.contains("Sleeping instead") ? .slept :
                 message.contains("cancelled") ? .cancelled :
                 message.contains("Shutting down in") ? .warning : .other
             if message.contains("DRY_RUN") { continue }
@@ -249,6 +268,17 @@ final class GuardController: ObservableObject {
     }
 
     var lastShutdown: LogEvent? { events.first { $0.kind == .shutdown } }
+
+    /// Automatic shutdowns and sleeps. Counts one per half hour, because the
+    /// Mac can wake up and try again, and leaves out old lines without a date.
+    var drainsAvoided: Int {
+        var last = Date.distantPast
+        return events.filter { $0.kind == .shutdown || $0.kind == .slept }.compactMap(\.date).sorted()
+            .reduce(0) { count, date in
+                defer { last = date }
+                return date.timeIntervalSince(last) > 1800 ? count + 1 : count
+            }
+    }
 
     // MARK: Install, update, stop, remove
 

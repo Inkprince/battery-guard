@@ -75,6 +75,33 @@ struct SettingsView: View {
                 .opacity(guardian.canSaveSettings ? 1 : 0.5)
             }
 
+            Surface(title: "Safe landing",
+                    subtitle: "A shutdown ends every app without asking about unsaved work, so your apps are asked to quit first.") {
+                VStack(alignment: .leading, spacing: 18) {
+                    SettingRow(label: "Ask apps to quit first", help: "Open apps and containers are remembered, so you can restore them later. Terminal windows are left alone.") {
+                        CDToggle(isOn: $guardian.closesApps)
+                    }
+                    Divider().overlay(Theme.border)
+                    SettingRow(label: "Time to save", help: "How long apps may stay open.") {
+                        Segmented(selection: $guardian.landingTimeout, options: [(30, "30 s"), (60, "1 min"), (120, "2 min"), (300, "5 min")])
+                    }
+                    Divider().overlay(Theme.border)
+                    SettingRow(label: "Sleep if an app stays open", help: "Keeps unsaved work in memory. When this is off, the Mac shuts down anyway.") {
+                        CDToggle(isOn: $guardian.sleepsWhenUnsaved)
+                    }
+                    Divider().overlay(Theme.border)
+                    SettingRow(label: "Cover weak chargers", help: "Also protects the battery when it runs down while plugged in.") {
+                        CDToggle(isOn: $guardian.coversWeakCharger)
+                    }
+                    Divider().overlay(Theme.border)
+                    SettingRow(label: "Check with the lid closed (experimental)", help: "Plans a short wakeup so the level is also checked during long sleeps. This uses a little battery.") {
+                        CDToggle(isOn: $guardian.lidGuard)
+                    }
+                }
+                .disabled(!canUseHook)
+                .opacity(canUseHook ? 1 : 0.5)
+            }
+
             Surface(title: "Before shutdown",
                     subtitle: "Run your own script first, for example to stop containers or save work. It runs as you, not as root.") {
                 VStack(alignment: .leading, spacing: 18) {
@@ -163,7 +190,7 @@ struct SettingsView: View {
         }
     }
 
-    /// Helpers before version 3 ignore the script.
+    /// Older helpers ignore these settings.
     private var canUseHook: Bool { guardian.canSaveSettings && guardian.helperStatus != .needsUpdate }
 }
 

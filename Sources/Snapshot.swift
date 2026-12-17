@@ -7,19 +7,23 @@ import SwiftUI
 enum Snapshot {
     static func render(battery: BatteryMonitor, guardian: GuardController, updater: Updater, to dir: String) {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let heights: [Page: CGFloat] = [.settings: 1640, .resources: 1240, .power: 1300]
         let resources = ResourceMonitor.sample(battery: battery)
+        let power = PowerMonitor.sample(battery: battery)
         for page in Page.allCases {
             let view = RootView(page: page)
                 .environmentObject(battery)
                 .environmentObject(guardian)
                 .environmentObject(resources)
+                .environmentObject(power)
                 .environmentObject(updater)
                 .environment(\.snapshotMode, true)
-                .frame(width: 900, height: page == .settings || page == .resources ? 1240 : 760)
+                .frame(width: 900, height: heights[page] ?? 860)
             write(view, to: "\(dir)/\(page.rawValue).png")
         }
-        let menu = MenuBarPanel().environmentObject(battery).environmentObject(guardian).environmentObject(resources).environmentObject(updater)
+        let menu = MenuBarPanel().environmentObject(battery).environmentObject(guardian).environmentObject(resources).environmentObject(power).environmentObject(updater)
         write(menu, to: "\(dir)/menubar.png")
+        _ = BatteryPassport(battery: battery, guardian: guardian, history: power.health).writePDF(to: URL(fileURLWithPath: "\(dir)/report.pdf"))
         let sample = GuardController.Countdown(deadline: Date().addingTimeInterval(42), percent: 20)
         write(CountdownView(countdown: sample).environmentObject(guardian), to: "\(dir)/countdown.png")
     }

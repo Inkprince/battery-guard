@@ -172,6 +172,7 @@ final class ResourceMonitor: ObservableObject {
             group.footprint += p.footprint
             group.written += p.written
             if let cpu = raw.cpu[p.id] { group.cpu = (group.cpu ?? 0) + cpu }
+            if let watts = raw.watts[p.id] { group.watts = (group.watts ?? 0) + watts }
             groups[key] = group
         }
 
@@ -444,7 +445,7 @@ final class ResourceMonitor: ObservableObject {
         func app(_ path: String, _ name: String, _ count: Int32, _ size: UInt64, _ cpu: Double, _ written: UInt64) -> AppGroup {
             let first = Int32(size / mb % 1000) * 100
             return AppGroup(key: GroupKey(kind: .app, id: path, name: name), pids: (0..<count).map { id(first + $0) },
-                            footprint: size, written: written, cpu: cpu)
+                            footprint: size, written: written, cpu: cpu, watts: cpu / 9)
         }
         var report = ResourceReport()
         report.groups = [

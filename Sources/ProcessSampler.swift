@@ -7,6 +7,7 @@ struct RawSample {
     var procs: [ProcSample] = []
     /// CPU share of one core since the previous sample, in percent.
     var cpu: [ProcID: Double] = [:]
+    var watts: [ProcID: Double] = [:]
     var services: [DevService] = []
     var blockers: [SleepBlocker] = []
     var swapCounter: UInt64 = 0
@@ -26,6 +27,7 @@ final class ProcessSampler: @unchecked Sendable {
     }
 
     private var previousCPU: [ProcID: Double] = [:]
+    private var previousJoules: [ProcID: Double] = [:]
     private var previousTime: UInt64?
     private var argsCache: [ArgsKey: [String]] = [:]
     private let argsLock = NSLock()
@@ -49,12 +51,14 @@ final class ProcessSampler: @unchecked Sendable {
             for p in raw.procs {
                 guard let before = previousCPU[p.id] else { continue }
                 raw.cpu[p.id] = max(0, p.cpuSeconds - before) / elapsed * 100
+                if let joules = previousJoules[p.id] { raw.watts[p.id] = max(0, p.joules - joules) / elapsed }
             }
         }
         previousCPU = Dictionary(raw.procs.map { ($0.id, $0.cpuSeconds) }, uniquingKeysWith: { a, _ in a })
+        previousJoules = Dictionary(raw.procs.map { ($0.id, $0.joules) }, uniquingKeysWith: { a, _ in a })
         previousTime = now
 
-        raw.services = findServices(in: raw.procs, cpu: raw.cpu, elapsed: elapsed ?? 0, now: now)
+        raw.services = findServices(in: raw.procs, cpu: raw.cpu, watts: raw.watts, elapsed: elapsed ?? 0, now: now)
         raw.blockers = readBlockers(procs: raw.procs)
         readMemory(into: &raw)
         return raw
@@ -93,6 +97,7 @@ final class ProcessSampler: @unchecked Sendable {
                 p.footprint = usage.ri_phys_footprint
                 p.written = usage.ri_diskio_byteswritten
                 p.cpuSeconds = Double(usage.ri_user_time + usage.ri_system_time) * secondsPerTick
+                p.joules = Double(usage.ri_energy_nj) / 1e9
                 p.slowed = Self.isSlowed(pid)
                 if path.hasPrefix("/System/Library/Frameworks/") {
                     p.ownerPath = Self.responsiblePath(for: pid)
@@ -120,10 +125,10 @@ final class ProcessSampler: @unchecked Sendable {
         return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : ""
     }
 
-    private static func usage(of pid: Int32) -> rusage_info_v4? {
-        var info = rusage_info_v4()
+    private static func usage(of pid: Int32) -> rusage_info_v6? {
+        var info = rusage_info_v6()
         let status = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
         }
         return status == 0 ? info : nil
     }
@@ -139,24 +144,49 @@ final class ProcessSampler: @unchecked Sendable {
         (bsdInfo(pid)?.pbi_flags ?? 0) & UInt32(PROC_FLAG_EXT_DARWINBG) != 0
     }
 
-    private static func arguments(of pid: Int32) -> [String] {
+    private static func arguments(of pid: Int32) -> [String] { startInfo(of: pid).arguments }
+
+    /// The arguments and environment a process was started with.
+    private static func startInfo(of pid: Int32) -> (arguments: [String], environment: [String]) {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
-        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return [] }
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return ([], []) }
         var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > 4 else { return [] }
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > 4 else { return ([], []) }
         let count = buffer.withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) }
-        // Layout: argc, program path, zero padding, then the arguments.
+        // Layout: argc, program path, zero padding, the arguments, the environment.
         var i = 4
         while i < size, buffer[i] != 0 { i += 1 }
         while i < size, buffer[i] == 0 { i += 1 }
-        var args: [String] = []
-        while i < size, args.count < count {
+        var args: [String] = [], environment: [String] = []
+        while i < size {
             let end = buffer[i..<size].firstIndex(of: 0) ?? size
-            args.append(String(decoding: buffer[i..<end], as: UTF8.self))
+            let text = String(decoding: buffer[i..<end], as: UTF8.self)
+            if args.count < count { args.append(text) } else if text.isEmpty { break } else { environment.append(text) }
             i = end + 1
         }
-        return args
+        return (args, environment)
+    }
+
+    /// What is needed to start a process again. Only a few harmless variables
+    /// are read from its environment, because the rest can hold passwords.
+    static func launchInfo(of pid: Int32) -> (arguments: [String], directory: String, environment: [String: String])? {
+        let info = startInfo(of: pid)
+        var paths = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard !info.arguments.isEmpty, proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &paths, size) == size else { return nil }
+        let directory = withUnsafeBytes(of: paths.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        guard !directory.isEmpty else { return nil }
+        var kept: [String: String] = [:], arguments = info.arguments
+        for line in info.environment {
+            guard let equals = line.firstIndex(of: "=") else { continue }
+            let key = String(line[..<equals])
+            let value = String(line[line.index(after: equals)...])
+            if keptEnvironment.contains(key) { kept[key] = value }
+            // Python on macOS replaces its own path and leaves the virtual environment's here.
+            if key == "__PYVENV_LAUNCHER__", value.hasPrefix("/") { arguments[0] = value }
+        }
+        return (arguments, directory, kept)
     }
 
     private typealias ResponsibleCall = @convention(c) (pid_t) -> pid_t
@@ -174,7 +204,7 @@ final class ProcessSampler: @unchecked Sendable {
 
     // MARK: Services
 
-    private func findServices(in procs: [ProcSample], cpu: [ProcID: Double], elapsed: Double, now: UInt64) -> [DevService] {
+    private func findServices(in procs: [ProcSample], cpu: [ProcID: Double], watts: [ProcID: Double], elapsed: Double, now: UInt64) -> [DevService] {
         let byPid = Dictionary(procs.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
         var matches: [Int32: ServiceMatch] = [:]
         for p in procs where !p.args.isEmpty {
@@ -208,9 +238,10 @@ final class ProcessSampler: @unchecked Sendable {
                 footprint: tree.reduce(0) { $0 + $1.footprint },
                 cpuSeconds: tree.reduce(0) { $0 + $1.cpuSeconds },
                 started: Date(timeIntervalSince1970: Double(root.id.start) / 1e6),
-                ports: sockets.ports, use: use))
+                ports: sockets.ports, use: use,
+                watts: tree.reduce(0) { $0 + (watts[$1.id] ?? 0) }))
         }
-        if let docker = dockerService(in: procs, now: now) { services.append(docker) }
+        if let docker = dockerService(in: procs, watts: watts, now: now) { services.append(docker) }
 
         for i in services.indices {
             services[i].idleSeconds = idle.update(services[i].root, inUse: services[i].use != .idle, elapsed: elapsed)
@@ -244,7 +275,7 @@ final class ProcessSampler: @unchecked Sendable {
         return (listening.sorted(), connected.filter(listening.contains).count)
     }
 
-    private func dockerService(in procs: [ProcSample], now: UInt64) -> DevService? {
+    private func dockerService(in procs: [ProcSample], watts: [ProcID: Double], now: UInt64) -> DevService? {
         let parts = procs.filter { groupKey(for: $0).id.hasSuffix("/Docker.app") }
         guard let root = parts.filter({ $0.name == "com.docker.backend" }).min(by: { $0.id.start < $1.id.start }),
               let app = outermostApp(in: root.path) else { return nil }
@@ -263,26 +294,32 @@ final class ProcessSampler: @unchecked Sendable {
         return DevService(match: ServiceMatch(kind: .docker, title: "Docker Desktop"), root: root.id,
                           footprint: parts.reduce(0) { $0 + $1.footprint },
                           cpuSeconds: parts.reduce(0) { $0 + $1.cpuSeconds },
-                          started: Date(timeIntervalSince1970: Double(root.id.start) / 1e6), ports: [], use: use)
+                          started: Date(timeIntervalSince1970: Double(root.id.start) / 1e6), ports: [], use: use,
+                          watts: parts.reduce(0) { $0 + (watts[$1.id] ?? 0) })
     }
 
     private static func runningContainers(app: String) -> Int? {
+        docker(app: app, ["ps", "-q"])?.count
+    }
+
+    /// Runs a docker command and returns its output lines, or nil if it failed.
+    static func docker(app: String, _ arguments: [String], timeout: Double = 5) -> [String]? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: app + "/Contents/Resources/bin/docker")
-        process.arguments = ["-H", "unix://\(NSHomeDirectory())/.docker/run/docker.sock", "ps", "-q"]
+        process.arguments = ["-H", "unix://\(NSHomeDirectory())/.docker/run/docker.sock"] + arguments
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
         let done = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in done.signal() }
         do { try process.run() } catch { return nil }
-        if done.wait(timeout: .now() + 5) == .timedOut {
+        if done.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
             return nil
         }
         guard process.terminationStatus == 0 else { return nil }
         let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        return text.split(separator: "\n").count
+        return text.split(separator: "\n").map(String.init)
     }
 
     // MARK: Memory
@@ -361,6 +398,10 @@ final class ProcessSampler: @unchecked Sendable {
     }
 
     // MARK: Acting on a process
+
+    static func id(of pid: Int32) -> ProcID? {
+        bsdInfo(pid).map { ProcID(pid: pid, start: $0.pbi_start_tvsec * 1_000_000 + $0.pbi_start_tvusec) }
+    }
 
     /// True while the same process, not a later one with the same ID, is running.
     static func isAlive(_ id: ProcID) -> Bool {

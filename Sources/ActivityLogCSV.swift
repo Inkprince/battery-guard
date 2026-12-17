@@ -15,6 +15,7 @@ struct ActivityLogCSV: FileDocument {
             case .warning: kind = "warning"
             case .cancelled: kind = "cancelled"
             case .shutdown: kind = "shutdown"
+            case .slept: kind = "slept"
             case .other: kind = "other"
             }
             return [event.date.map { formatter.string(from: $0) } ?? "", kind, event.message]

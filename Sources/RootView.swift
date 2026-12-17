@@ -1,13 +1,15 @@
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case dashboard, resources, settings, activity, about
+    case dashboard, power, health, resources, settings, activity, about
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .dashboard: "Dashboard"
+        case .power: "Power"
+        case .health: "Battery health"
         case .resources: "Resources"
         case .settings: "Settings"
         case .activity: "Activity"
@@ -18,6 +20,8 @@ enum Page: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .dashboard: "gauge.medium"
+        case .power: "bolt"
+        case .health: "heart.text.square"
         case .resources: "memorychip"
         case .settings: "slider.horizontal.3"
         case .activity: "clock.arrow.circlepath"
@@ -47,6 +51,8 @@ struct RootView: View {
                 Theme.bgApp
                 switch page {
                 case .dashboard: DashboardView(page: $page)
+                case .power: PowerView()
+                case .health: HealthView()
                 case .resources: ResourcesView()
                 case .settings: SettingsView()
                 case .activity: ActivityView()

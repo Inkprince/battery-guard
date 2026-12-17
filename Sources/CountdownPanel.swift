@@ -59,10 +59,19 @@ struct CountdownView: View {
     @EnvironmentObject var guardian: GuardController
     let countdown: GuardController.Countdown
 
+    private var landingText: String {
+        let open = Landing.apps().compactMap(\.localizedName).sorted()
+        if open.isEmpty { return "Your apps are closed. The Mac shuts down now." }
+        let names = open.prefix(3).joined(separator: ", ") + (open.count > 3 ? " and \(open.count - 3) more" : "")
+        return "Save your work in \(names). " + (guardian.sleepsWhenUnsaved
+            ? "If an app stays open, the Mac sleeps instead of shutting down." : "The Mac shuts down when the timer ends.")
+    }
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { context in
             let left = max(0, countdown.deadline.timeIntervalSince(context.date))
-            let total = max(1, Double(guardian.grace))
+            let landing = countdown.phase == .landing
+            let total = max(1, Double(landing ? guardian.landingTimeout : guardian.grace))
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
                     Image(systemName: "battery.25percent")
@@ -76,11 +85,12 @@ struct CountdownView: View {
                         .monospacedDigit()
                         .foregroundStyle(Theme.danger)
                 }
-                Text(left > 0 || !guardian.runsHook
+                Text(landing ? landingText : left > 0 || !guardian.runsHook
                     ? "Your Mac shuts down when the timer ends. Plug in the charger to cancel, or snooze."
                     : "Running your before-shutdown script. You can still plug in the charger or snooze to cancel.")
                     .font(Theme.font(13))
                     .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {

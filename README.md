@@ -26,8 +26,8 @@ but macOS won't do that for you. It only shuts down on its own when the battery 
 
 Battery Guard shuts your Mac down cleanly at the level you choose: 20% by default, or anywhere
 from 5% to 50%. You get a countdown first so you can plug in instead, and the Dashboard shows
-the battery's capacity and cycle count so you can see how it holds up over time. Shutting down
-before the battery is empty also means you don't lose unsaved work to a sudden power cut.
+the battery's capacity and cycle count so you can see how it holds up over time. Your apps are asked
+to quit before the shutdown, so you get the chance to save.
 
 ## Features
 
@@ -35,11 +35,19 @@ before the battery is empty also means you don't lose unsaved work to a sudden p
   runs on battery.
 - **Warning countdown.** A floating panel appears over every window with a timer
   (15 s to 5 min). Plug in the charger and the shutdown is cancelled.
+- **Safe landing.** Apps are asked to quit first, so they can save or ask about unsaved work. If one
+  stays open, the Mac sleeps instead of shutting down. Sleep keeps the work in memory.
+- **Pick up where you left off.** Open apps, running containers and dev servers are remembered before
+  the shutdown. One click on the Dashboard brings them back.
+- **Weak chargers.** Warns you when the charger can't keep up, and protects the battery when it runs
+  down while plugged in.
 - **Snooze.** Skip shutdowns for 10 minutes or an hour when you know what you're doing.
 - **Keeps working when the app is closed.** The shutdown is handled by a small launchd job, so it
   still protects you if you quit the app.
 - **Battery health.** Capacity against design capacity, cycle count, and voltage, read straight
   from the battery controller.
+- **Health over time.** A daily reading, a chart, and a one-page PDF report without your name or
+  serial number.
 - **Activity log.** Every warning, cancelled shutdown, and shutdown, with timestamps.
 - **Export activity.** Save the latest 200 displayed events as a CSV from the Activity page,
   with UTC timestamps, event types, and messages, newest first.
@@ -48,6 +56,16 @@ before the battery is empty also means you don't lose unsaved work to a sudden p
 - **Open at login.**
 - **Automatic updates.** New releases download in the background and install the next time you
   restart the app. No need to delete it and download it again.
+
+### Power
+
+- **Last until.** Pick a time, and see whether the battery gets there, what the Mac may use until then,
+  and how many minutes you gain by stopping each app.
+- **Jobs.** `bguard run` tells long work to save and stop before the battery runs low. See
+  [Jobs that survive a low battery](#jobs-that-survive-a-low-battery).
+- **While it slept.** How much battery each sleep cost, and what kept waking the Mac.
+- **Smart plug.** Runs two of your Apple Shortcuts to switch the charger's plug on and off at levels
+  you choose.
 
 ### Resources
 
@@ -102,6 +120,22 @@ This only works when the app is in `/Applications` or `~/Applications` and your 
 to it. Otherwise the Settings page links to the download. Turn it off with
 **Settings → App → Update automatically**. Version 1.0 has no updater, so install 1.1.0 by hand once.
 
+## Jobs that survive a low battery
+
+Open **Power → Jobs → Copy setup command** and paste it in Terminal once. Then start long work like this:
+
+```sh
+bguard run --at 25 -- python train.py
+bguard run --auto-resume --resume "python train.py --resume last.ckpt" -- python train.py
+bguard jobs             # running and paused jobs
+bguard resume train.py  # carry on with one (use the name or ID from bguard jobs)
+```
+
+When the battery reaches the level, the job gets the same signal as Ctrl-C, so a script that saves on
+Ctrl-C needs no changes. Use `--signal USR1` or `--save "command"` if yours works differently. The job
+must do the saving: `bguard` starts it again, but can't restore what it did not save. A job that ignores
+the signal is never killed. Run `bguard help` for every option.
+
 ## Build from source
 
 You need the Xcode command line tools (`xcode-select --install`). There's no Xcode project; the
@@ -136,11 +170,28 @@ An ordinary app can't shut the Mac down by itself, so Battery Guard is split in 
    warning time. The app reads that file and shows the countdown panel.
 3. Every 2 seconds during the countdown it checks again. Plugging in, snoozing, or turning
    protection off cancels the shutdown.
-4. When the countdown ends, it runs `shutdown -h now`, so macOS closes apps the usual way.
+4. When the countdown ends, it asks the open apps to quit and waits up to the time you set. It does this
+   as you, not as root. Terminal windows are left alone, because closing one asks about every running
+   command.
+5. If every app closed, it runs `shutdown -h now`. That command ends whatever is left without asking. If
+   an app is still open, it runs `pmset sleepnow` instead.
 
-If you turned on the before-shutdown script, the helper runs it after the countdown and then checks
+A sleeping Mac still uses a little power. macOS also writes memory to the disk when it sleeps, so your
+work normally survives even if the battery runs empty.
+
+**Check with the lid closed** (Settings, off by default) is experimental. A sleeping Mac can't check its
+battery, so the helper plans a wakeup with `pmset schedule` for when the level could be reached.
+
+If you turned on the before-shutdown script, the helper runs it after the apps have closed and then checks
 the battery once more. The script runs as you, not as root, and the shutdown goes ahead when it fails
 or passes its time limit.
+
+### What Battery Guard remembers
+
+Before a shutdown it saves the open apps, the names of running containers, and the folder and command
+of each dev server. For a server it also keeps `PATH` and the virtual environment, but no other
+variables, because those can hold passwords. A password typed as part of the command itself is saved
+with it. The files are readable only by you and stay on your Mac.
 
 ### What Resources can and cannot do
 
@@ -170,6 +221,8 @@ only through files.
 | Log | `/var/log/battery-shutdown.log` |
 | Script before shutdown (optional) | `~/Library/Application Support/BatteryGuard/before-shutdown.sh` |
 | Script output | `~/Library/Logs/BatteryGuard-before-shutdown.log` |
+| `bguard` command | `~/Library/Application Support/BatteryGuard/bin/bguard` |
+| Saved session, jobs and health history | `~/Library/Application Support/BatteryGuard/State` |
 | Downloaded update, until it installs | `~/Library/Application Support/BatteryGuard/Update` |
 
 ### Project layout
@@ -180,6 +233,11 @@ Sources/              SwiftUI app
   BatteryMonitor.swift    live battery readings from IOKit
   GuardController.swift   settings, helper status, install/remove, log parsing
   CountdownPanel.swift    floating warning panel
+  PowerModel.swift        rules for chargers, time left, sleep, smart plug and health
+  PowerMonitor.swift      applies those rules to this Mac
+  Session.swift           remembers, closes and reopens apps and services
+  JobModel.swift, Jobs.swift, CommandLineTool.swift  the bguard command
+  PowerView.swift, HealthView.swift
   ProcessSampler.swift    reads processes, sockets, swap and sleep blockers
   ResourceModel.swift     rules for grouping, idle services, slowdown and swap warnings
   ResourceMonitor.swift   applies those rules and your choices
@@ -224,6 +282,10 @@ installing or running the shutdown helper. Run `sh scripts/test-resources.sh` to
 idle services, slowdown and swap. It does not stop or slow down anything. Run
 `sh scripts/test-updater.sh` to check version comparison, release parsing and the install script
 without the network.
+
+Run `sh scripts/test-power.sh` for the power rules, and `sh scripts/test-helper.sh` for the helper. The
+helper test uses a made-up battery and stand-ins for `pmset` and `shutdown`, so it never shuts your Mac
+down. After `./build.sh`, `sh scripts/test-jobs.sh` runs real jobs against a made-up battery.
 
 ### Releasing
 

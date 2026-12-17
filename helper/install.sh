@@ -20,7 +20,8 @@ install -o root -g wheel -m 644 $LABEL.plist "$PLIST"
 # place. A rename replaces the directory entry instead of following it.
 TMP=$(mktemp -d "/Library/Application Support/.battery-guard.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
-for pair in enabled=1 threshold=20 grace=60 snooze_until=0 hook=0 hook_timeout=30; do
+for pair in enabled=1 threshold=20 grace=60 snooze_until=0 hook=0 hook_timeout=30 \
+  landing=1 landing_timeout=60 unsaved_sleeps=1 weak_charger=1 lid_guard=0; do
   key=${pair%%=*}
   value=
   # Keep the user's value. Only whole numbers are read, as in the helper.
