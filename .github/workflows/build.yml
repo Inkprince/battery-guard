@@ -21,6 +21,9 @@ jobs:
       - name: Test activity export
         run: sh scripts/test-activity-export.sh
 
+      - name: Test resource rules
+        run: sh scripts/test-resources.sh
+
       - name: Test updater
         run: sh scripts/test-updater.sh
 

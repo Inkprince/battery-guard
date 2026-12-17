@@ -76,7 +76,9 @@ struct CountdownView: View {
                         .monospacedDigit()
                         .foregroundStyle(Theme.danger)
                 }
-                Text("Your Mac shuts down when the timer ends. Plug in the charger to cancel, or snooze.")
+                Text(left > 0 || !guardian.runsHook
+                    ? "Your Mac shuts down when the timer ends. Plug in the charger to cancel, or snooze."
+                    : "Running your before-shutdown script. You can still plug in the charger or snooze to cancel.")
                     .font(Theme.font(13))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

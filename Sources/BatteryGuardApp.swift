@@ -12,6 +12,7 @@ struct BatteryGuardApp: App {
             RootView()
                 .environmentObject(delegate.battery)
                 .environmentObject(delegate.guardian)
+                .environmentObject(delegate.resources)
                 .environmentObject(delegate.updater)
         }
         .windowStyle(.hiddenTitleBar)
@@ -22,6 +23,7 @@ struct BatteryGuardApp: App {
             MenuBarPanel()
                 .environmentObject(delegate.battery)
                 .environmentObject(delegate.guardian)
+                .environmentObject(delegate.resources)
                 .environmentObject(delegate.updater)
         } label: {
             MenuBarLabel(battery: delegate.battery, guardian: delegate.guardian)
@@ -34,6 +36,8 @@ struct BatteryGuardApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let battery = BatteryMonitor()
     let guardian = GuardController()
+    // Snapshot mode shows sample data and never watches or changes processes.
+    lazy var resources = snapshotDirectory() == nil ? ResourceMonitor(battery: battery) : .sample(battery: battery)
     let updater = Updater()
     private var countdownPanel: CountdownPanelController?
 
@@ -52,10 +56,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
         countdownPanel = CountdownPanelController(guardian: guardian)
+        _ = resources
         updater.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        guardian.finishSaving()
+        resources.restoreEverything()
+        // Last, so settings are saved and slowed apps are restored before the swap.
         updater.installPendingUpdate(relaunch: false)
     }
 
@@ -95,6 +103,7 @@ struct MenuBarLabel: View {
 struct MenuBarPanel: View {
     @EnvironmentObject var battery: BatteryMonitor
     @EnvironmentObject var guardian: GuardController
+    @EnvironmentObject var resources: ResourceMonitor
     @EnvironmentObject var updater: Updater
     @Environment(\.openWindow) private var openWindow
 
@@ -136,6 +145,28 @@ struct MenuBarPanel: View {
                                                 set: { guardian.threshold = Int($0) }),
                                  range: 5...50)
                     }
+                }
+            }
+
+            if let alert = resources.alert {
+                MemoryBanner(alert: alert)
+            } else if let service = resources.report?.services.first(where: { $0.use == .idle && $0.footprint > 300 << 20 }) {
+                Rectangle().fill(Theme.border).frame(height: 1)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(service.match.title)
+                            .font(Theme.font(13))
+                            .lineLimit(1)
+                        Text("Idle, holds \(formatBytes(service.footprint))")
+                            .font(Theme.font(11))
+                            .foregroundStyle(Theme.textMuted)
+                    }
+                    Spacer()
+                    let stopping = resources.stopping.contains(service.root)
+                    Button(stopping ? "Stopping" : "Stop") { resources.stop(service) }
+                        .cdButton()
+                        .disabled(stopping)
+                        .opacity(stopping ? 0.5 : 1)
                 }
             }
 
