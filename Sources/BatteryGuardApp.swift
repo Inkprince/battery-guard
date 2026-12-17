@@ -12,6 +12,7 @@ struct BatteryGuardApp: App {
             RootView()
                 .environmentObject(delegate.battery)
                 .environmentObject(delegate.guardian)
+                .environmentObject(delegate.resources)
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
@@ -21,6 +22,7 @@ struct BatteryGuardApp: App {
             MenuBarPanel()
                 .environmentObject(delegate.battery)
                 .environmentObject(delegate.guardian)
+                .environmentObject(delegate.resources)
         } label: {
             MenuBarLabel(battery: delegate.battery, guardian: delegate.guardian)
         }
@@ -32,6 +34,8 @@ struct BatteryGuardApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let battery = BatteryMonitor()
     let guardian = GuardController()
+    // Snapshot mode shows sample data and never watches or changes processes.
+    lazy var resources = snapshotDirectory() == nil ? ResourceMonitor(battery: battery) : .sample(battery: battery)
     private var countdownPanel: CountdownPanelController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -40,6 +44,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
         countdownPanel = CountdownPanelController(guardian: guardian)
+        _ = resources
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        guardian.finishSaving()
+        resources.restoreEverything()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -78,6 +88,7 @@ struct MenuBarLabel: View {
 struct MenuBarPanel: View {
     @EnvironmentObject var battery: BatteryMonitor
     @EnvironmentObject var guardian: GuardController
+    @EnvironmentObject var resources: ResourceMonitor
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -118,6 +129,28 @@ struct MenuBarPanel: View {
                                                 set: { guardian.threshold = Int($0) }),
                                  range: 5...50)
                     }
+                }
+            }
+
+            if let alert = resources.alert {
+                MemoryBanner(alert: alert)
+            } else if let service = resources.report?.services.first(where: { $0.use == .idle && $0.footprint > 300 << 20 }) {
+                Rectangle().fill(Theme.border).frame(height: 1)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(service.match.title)
+                            .font(Theme.font(13))
+                            .lineLimit(1)
+                        Text("Idle, holds \(formatBytes(service.footprint))")
+                            .font(Theme.font(11))
+                            .foregroundStyle(Theme.textMuted)
+                    }
+                    Spacer()
+                    let stopping = resources.stopping.contains(service.root)
+                    Button(stopping ? "Stopping" : "Stop") { resources.stop(service) }
+                        .cdButton()
+                        .disabled(stopping)
+                        .opacity(stopping ? 0.5 : 1)
                 }
             }
 

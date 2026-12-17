@@ -118,6 +118,32 @@ struct StatusDot: View {
 
 // MARK: - Controls
 
+/// Runs the action when the mouse button goes down, like macOS sidebars and
+/// segmented controls. A tap gesture waits for the button to come up.
+/// Only for actions that are easy to undo. Stop and Quit stay real buttons.
+private struct PressAction: ViewModifier {
+    let action: () -> Void
+    @GestureState private var pressed = false
+    @State private var fired = false
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($pressed) { _, state, _ in state = true }
+                .onChanged { _ in
+                    if !fired { fired = true; action() }
+                }
+                .onEnded { _ in fired = false })
+            // Also covers a press that macOS cancels, which never reaches onEnded.
+            .onChange(of: pressed) { _, isDown in if !isDown { fired = false } }
+            .accessibilityAction { action() }
+    }
+}
+
+extension View {
+    func onPress(perform action: @escaping () -> Void) -> some View { modifier(PressAction(action: action)) }
+}
+
 struct CDToggle: View {
     @Binding var isOn: Bool
 
@@ -128,7 +154,8 @@ struct CDToggle: View {
         }
         .frame(width: 36, height: 20)
         .contentShape(Capsule())
-        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { isOn.toggle() } }
+        .onPress { isOn.toggle() }
+        .animation(.easeOut(duration: 0.08), value: isOn)
         .accessibilityAddTraits(.isButton)
         .accessibilityValue(isOn ? "On" : "Off")
     }
@@ -182,7 +209,7 @@ struct Segmented<T: Hashable>: View {
                     .background(selected ? Theme.bgHover : .clear)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSm))
                     .contentShape(Rectangle())
-                    .onTapGesture { selection = option.0 }
+                    .onPress { if selection != option.0 { selection = option.0 } }
             }
         }
         .padding(2)

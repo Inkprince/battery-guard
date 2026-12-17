@@ -25,7 +25,7 @@ final class GuardController: ObservableObject {
         let percent: Int
     }
 
-    struct LogEvent: Identifiable {
+    struct LogEvent: Identifiable, Equatable {
         enum Kind { case warning, cancelled, shutdown, other }
         let id: Int
         let date: Date?
@@ -36,6 +36,9 @@ final class GuardController: ObservableObject {
     @Published var enabled = true { didSet { if enabled != oldValue { save() } } }
     @Published var threshold = 20 { didSet { if threshold != oldValue { save() } } }
     @Published var grace = 60 { didSet { if grace != oldValue { save() } } }
+    /// Runs the user's own script before an automatic shutdown.
+    @Published var runsHook = false { didSet { if runsHook != oldValue { save() } } }
+    @Published var hookTimeout = 30 { didSet { if hookTimeout != oldValue { save() } } }
     @Published private(set) var snoozeUntil: Date?
 
     @Published private(set) var helperStatus = HelperStatus.notInstalled
@@ -50,6 +53,8 @@ final class GuardController: ObservableObject {
     private var timer: Timer?
     private var loading = false
     private var ticks = 0
+    private var logStamp: (Date, Int)?
+    private let writer = SettingsWriter(path: confPath)
 
     var protecting: Bool {
         helperStatus == .running && enabled && !isSnoozed
@@ -64,9 +69,11 @@ final class GuardController: ObservableObject {
         bundledVersion = Self.version(of: Bundle.main.path(forResource: "battery-shutdown", ofType: "sh", inDirectory: "helper"))
         load()
         poll()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
+        // Lets macOS group this wakeup with others, which costs less power.
+        timer?.tolerance = 0.5
     }
 
     // MARK: Settings
@@ -83,19 +90,22 @@ final class GuardController: ObservableObject {
         if let v = values["enabled"] { enabled = v == 1 }
         if let v = values["threshold"], (5...50).contains(v) { threshold = v }
         if let v = values["grace"], (10...600).contains(v) { grace = v }
+        if let v = values["hook"] { runsHook = v == 1 }
+        if let v = values["hook_timeout"], (5...120).contains(v) { hookTimeout = v }
         if let v = values["snooze_until"], v > 0 { snoozeUntil = Date(timeIntervalSince1970: TimeInterval(v)) }
     }
 
     private func save() {
-        guard !loading, FileManager.default.isWritableFile(atPath: Self.confDir) else { return }
+        guard !loading else { return }
         let snooze = isSnoozed ? Int(snoozeUntil!.timeIntervalSince1970) : 0
-        let text = "enabled=\(enabled ? 1 : 0)\nthreshold=\(threshold)\ngrace=\(grace)\nsnooze_until=\(snooze)\n"
-        do {
-            try text.write(toFile: Self.confPath, atomically: true, encoding: .utf8)
-        } catch {
-            lastError = "Could not save settings: \(error.localizedDescription)"
+        let text = "enabled=\(enabled ? 1 : 0)\nthreshold=\(threshold)\ngrace=\(grace)\nsnooze_until=\(snooze)\nhook=\(runsHook ? 1 : 0)\nhook_timeout=\(hookTimeout)\n"
+        writer.save(text) { [weak self] error in
+            Task { @MainActor in self?.lastError = "Could not save settings: \(error.localizedDescription)" }
         }
     }
+
+    /// Waits for a change that is still being saved. Called when the app quits.
+    func finishSaving() { writer.finish() }
 
     var canSaveSettings: Bool { FileManager.default.isWritableFile(atPath: Self.confDir) }
 
@@ -109,15 +119,52 @@ final class GuardController: ObservableObject {
         save()
     }
 
+    // MARK: Script before shutdown
+
+    static let hookPath = NSHomeDirectory() + "/Library/Application Support/BatteryGuard/before-shutdown.sh"
+
+    private static let hookTemplate = """
+    #!/bin/zsh
+    # Battery Guard runs this as you, just before it shuts the Mac down.
+    # It has a time limit, set in the app. Output goes to
+    # ~/Library/Logs/BatteryGuard-before-shutdown.log
+    #
+    # Examples. Remove the # to use one:
+    # docker ps -q | xargs docker stop --time 10
+    # cd ~/code/my-project && git stash push --include-untracked --message "Battery Guard"
+
+    """
+
+    /// Opens the script for editing and creates it first if there is none.
+    func editHook() {
+        let fm = FileManager.default
+        do {
+            if !fm.fileExists(atPath: Self.hookPath) {
+                try fm.createDirectory(atPath: (Self.hookPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try Self.hookTemplate.write(toFile: Self.hookPath, atomically: true, encoding: .utf8)
+                try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: Self.hookPath)
+            }
+        } catch {
+            lastError = "Could not create the script: \(error.localizedDescription)"
+            return
+        }
+        NSWorkspace.shared.open([URL(fileURLWithPath: Self.hookPath)],
+                                withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
+                                configuration: NSWorkspace.OpenConfiguration())
+    }
+
     // MARK: Polling
 
+    // Setting a published value redraws the menu bar item even when the value
+    // is the same, so everything here is set only when it changed.
     private func poll() {
-        countdown = Self.readCountdown()
-        if ticks % 5 == 0 {
-            refreshHelperStatus()
-            readLog()
-            if snoozeUntil != nil, !isSnoozed { snoozeUntil = nil }
-        }
+        let now = Self.readCountdown()
+        let countdownChanged = now != countdown
+        if countdownChanged { countdown = now }
+        if snoozeUntil != nil, !isSnoozed { snoozeUntil = nil }
+        if countdownChanged || ticks % 5 == 0 { readLog() }
+        // This starts launchctl, so it runs twice a minute only.
+        if ticks % 15 == 0 { refreshHelperStatus() }
         ticks += 1
     }
 
@@ -132,14 +179,17 @@ final class GuardController: ObservableObject {
 
     func refreshHelperStatus() {
         let fm = FileManager.default
-        installedVersion = Self.version(of: Self.scriptPath)
+        let version = Self.version(of: Self.scriptPath)
+        let status: HelperStatus
         if !fm.fileExists(atPath: Self.plistPath) || !fm.fileExists(atPath: Self.scriptPath) {
-            helperStatus = .notInstalled
-        } else if installedVersion != bundledVersion || !fm.fileExists(atPath: Self.confPath) {
-            helperStatus = .needsUpdate
+            status = .notInstalled
+        } else if version != bundledVersion || !fm.fileExists(atPath: Self.confPath) {
+            status = .needsUpdate
         } else {
-            helperStatus = Self.helperLoaded() ? .running : .stopped
+            status = Self.helperLoaded() ? .running : .stopped
         }
+        if version != installedVersion { installedVersion = version }
+        if status != helperStatus { helperStatus = status }
     }
 
     private static func helperLoaded() -> Bool {
@@ -164,8 +214,12 @@ final class GuardController: ObservableObject {
     // MARK: Activity log
 
     private func readLog() {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: Self.logPath)
+        let stamp = (attributes?[.modificationDate] as? Date ?? .distantPast, attributes?[.size] as? Int ?? -1)
+        if let logStamp, logStamp == stamp { return }
+        logStamp = stamp
         guard let text = try? String(contentsOfFile: Self.logPath, encoding: .utf8) else {
-            events = []
+            if !events.isEmpty { events = [] }
             return
         }
         let formatter = DateFormatter()
@@ -190,7 +244,8 @@ final class GuardController: ObservableObject {
             if message.contains("DRY_RUN") { continue }
             parsed.append(LogEvent(id: i, date: date, message: message, kind: kind))
         }
-        events = Array(parsed.reversed().prefix(200))
+        let latest = Array(parsed.reversed().prefix(200))
+        if latest != events { events = latest }
     }
 
     var lastShutdown: LogEvent? { events.first { $0.kind == .shutdown } }
@@ -259,4 +314,28 @@ final class GuardController: ObservableObject {
         }
         opensAtLogin = SMAppService.mainApp.status == .enabled
     }
+}
+
+/// Writes the settings file in the background so controls never wait for the
+/// disk. Dragging the slider saves on every step, so only the newest text that
+/// is still waiting gets written.
+final class SettingsWriter: @unchecked Sendable {
+    private let path: String
+    private let queue = DispatchQueue(label: "com.fluxydev.batteryguard.settings", qos: .userInitiated)
+    private let lock = NSLock()
+    private var waiting: String?
+
+    init(path: String) { self.path = path }
+
+    func save(_ text: String, onError: @escaping @Sendable (Error) -> Void) {
+        lock.withLock { waiting = text }
+        queue.async { [self] in
+            guard let text = lock.withLock({ () -> String? in defer { waiting = nil }; return waiting }) else { return }
+            // Not writable means the helper is not installed. The page says so.
+            guard FileManager.default.isWritableFile(atPath: (path as NSString).deletingLastPathComponent) else { return }
+            do { try text.write(toFile: path, atomically: true, encoding: .utf8) } catch { onError(error) }
+        }
+    }
+
+    func finish() { queue.sync {} }
 }
