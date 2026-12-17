@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case dashboard, settings, activity, about
+    case dashboard, resources, settings, activity, about
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .dashboard: "Dashboard"
+        case .resources: "Resources"
         case .settings: "Settings"
         case .activity: "Activity"
         case .about: "How it works"
@@ -17,6 +18,7 @@ enum Page: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .dashboard: "gauge.medium"
+        case .resources: "memorychip"
         case .settings: "slider.horizontal.3"
         case .activity: "clock.arrow.circlepath"
         case .about: "questionmark.circle"
@@ -45,6 +47,7 @@ struct RootView: View {
                 Theme.bgApp
                 switch page {
                 case .dashboard: DashboardView(page: $page)
+                case .resources: ResourcesView()
                 case .settings: SettingsView()
                 case .activity: ActivityView()
                 case .about: AboutView()
@@ -137,7 +140,7 @@ struct NavItem: View {
         .clipShape(RoundedRectangle(cornerRadius: Theme.radiusMd))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture(perform: action)
+        .onPress(perform: action)
     }
 }
 

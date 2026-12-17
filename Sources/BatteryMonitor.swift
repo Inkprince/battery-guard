@@ -55,11 +55,17 @@ final class BatteryMonitor: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        timer?.tolerance = 5
     }
 
     func refresh() {
         readPowerSource()
         readRegistry()
+    }
+
+    /// Setting a published value redraws its views even when nothing changed.
+    private func set<T: Equatable>(_ key: ReferenceWritableKeyPath<BatteryMonitor, T>, _ value: T) {
+        if self[keyPath: key] != value { self[keyPath: key] = value }
     }
 
     private func readPowerSource() {
@@ -73,20 +79,20 @@ final class BatteryMonitor: ObservableObject {
 
             let current = description[kIOPSCurrentCapacityKey] as? Int ?? 0
             let max = description[kIOPSMaxCapacityKey] as? Int ?? 100
-            percent = max > 0 ? Int((Double(current) / Double(max) * 100).rounded()) : current
+            set(\.percent, max > 0 ? Int((Double(current) / Double(max) * 100).rounded()) : current)
 
             let onAC = description[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
             let charging = description[kIOPSIsChargingKey] as? Bool ?? false
             let charged = description[kIOPSIsChargedKey] as? Bool ?? false
-            state = !onAC ? .battery : charging ? .charging : charged ? .charged : .pluggedIn
+            set(\.state, !onAC ? .battery : charging ? .charging : charged ? .charged : .pluggedIn)
 
             let toEmpty = description[kIOPSTimeToEmptyKey] as? Int ?? -1
             let toFull = description[kIOPSTimeToFullChargeKey] as? Int ?? -1
-            minutesToEmpty = toEmpty > 0 ? toEmpty : nil
-            minutesToFull = toFull > 0 ? toFull : nil
+            set(\.minutesToEmpty, toEmpty > 0 ? toEmpty : nil)
+            set(\.minutesToFull, toFull > 0 ? toFull : nil)
             return
         }
-        state = .noBattery
+        set(\.state, .noBattery)
     }
 
     private func readRegistry() {
@@ -101,11 +107,11 @@ final class BatteryMonitor: ObservableObject {
         let data = props["BatteryData"] as? [String: Any] ?? [:]
         func int(_ key: String) -> Int? { props[key] as? Int ?? data[key] as? Int }
 
-        cycleCount = int("CycleCount")
-        designCycleCount = int("DesignCycleCount9C")
-        fullChargeCapacity = int("NominalChargeCapacity") ?? int("AppleRawMaxCapacity")
-        designCapacity = int("DesignCapacity")
-        voltage = int("Voltage").map { Double($0) / 1000 }
+        set(\.cycleCount, int("CycleCount"))
+        set(\.designCycleCount, int("DesignCycleCount9C"))
+        set(\.fullChargeCapacity, int("NominalChargeCapacity") ?? int("AppleRawMaxCapacity"))
+        set(\.designCapacity, int("DesignCapacity"))
+        set(\.voltage, int("Voltage").map { Double($0) / 1000 })
     }
 }
 

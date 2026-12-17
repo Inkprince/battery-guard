@@ -40,7 +40,7 @@ struct ActivityView: View {
                     .padding(.vertical, 24)
                 }
             } else {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(guardian.events.enumerated()), id: \.element.id) { index, event in
                         EventRow(event: event)
                         if index < guardian.events.count - 1 {
@@ -142,12 +142,25 @@ struct AboutView: View {
                 }
             }
 
+            Surface(title: "What Resources does") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("It watches your own processes without administrator rights. It only acts on what you turn on.")
+                        .font(Theme.font(13))
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Step(n: 1, text: "Auto-stop asks an idle service to quit. It never forces it, and never touches one with open connections.")
+                    Step(n: 2, text: "Slow down uses the macOS background setting. Apps return to full speed in front, on the charger and when you quit Battery Guard.")
+                    Step(n: 3, text: "Release ends caffeinate. The script it was started for keeps running.")
+                }
+            }
+
             Surface(title: "Files") {
                 VStack(alignment: .leading, spacing: 8) {
                     FileRow(label: "Helper", path: GuardController.scriptPath)
                     FileRow(label: "Launch job", path: GuardController.plistPath)
                     FileRow(label: "Settings", path: GuardController.confPath)
                     FileRow(label: "Log", path: GuardController.logPath)
+                    FileRow(label: "Script", path: "~/Library/Application Support/BatteryGuard/before-shutdown.sh")
                 }
             }
         }
