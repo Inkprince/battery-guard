@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var guardian: GuardController
+    @EnvironmentObject var resources: ResourceMonitor
     @AppStorage("showMenuBarItem") var showMenuBarItem = true
 
     var body: some View {
@@ -72,6 +73,26 @@ struct SettingsView: View {
                 .opacity(guardian.canSaveSettings ? 1 : 0.5)
             }
 
+            Surface(title: "Before shutdown",
+                    subtitle: "Run your own script first, for example to stop containers or save work. It runs as you, not as root.") {
+                VStack(alignment: .leading, spacing: 18) {
+                    SettingRow(label: "Run a script", help: "The shutdown goes ahead even if the script fails or takes too long.") {
+                        HStack(spacing: 12) {
+                            Button("Edit script") { guardian.editHook() }.cdButton()
+                            CDToggle(isOn: $guardian.runsHook)
+                        }
+                    }
+                    Divider().overlay(Theme.border)
+                    SettingRow(label: "Time limit", help: "How long the script may take.") {
+                        Segmented(selection: $guardian.hookTimeout, options: [
+                            (10, "10 s"), (30, "30 s"), (60, "1 min"), (120, "2 min"),
+                        ])
+                    }
+                }
+                .disabled(!canUseHook)
+                .opacity(canUseHook ? 1 : 0.5)
+            }
+
             Surface(title: "App") {
                 VStack(alignment: .leading, spacing: 18) {
                     SettingRow(label: "Open at login", help: "Start Battery Guard in the menu bar when you sign in.") {
@@ -81,6 +102,14 @@ struct SettingsView: View {
                     Divider().overlay(Theme.border)
                     SettingRow(label: "Show in menu bar", help: "Battery level and quick controls in the menu bar.") {
                         CDToggle(isOn: $showMenuBarItem)
+                    }
+                    Divider().overlay(Theme.border)
+                    SettingRow(label: "Resource notifications",
+                               help: "When swap grows quickly or an idle service is stopped. Battery warnings always show.") {
+                        CDToggle(isOn: Binding(get: { resources.notifies }, set: { resources.setNotifies($0) }))
+                    }
+                    if let message = resources.message {
+                        Text(message).font(Theme.font(12)).foregroundStyle(Theme.warning)
                     }
                 }
             }
@@ -113,6 +142,9 @@ struct SettingsView: View {
             }
         }
     }
+
+    /// Helpers before version 3 ignore the script.
+    private var canUseHook: Bool { guardian.canSaveSettings && guardian.helperStatus != .needsUpdate }
 }
 
 struct SettingRow<Control: View>: View {
