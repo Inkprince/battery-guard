@@ -66,6 +66,7 @@ struct RootView: View {
 struct Sidebar: View {
     @EnvironmentObject var battery: BatteryMonitor
     @EnvironmentObject var guardian: GuardController
+    @EnvironmentObject var updater: Updater
     @Binding var page: Page
 
     var body: some View {
@@ -87,6 +88,22 @@ struct Sidebar: View {
 
             Spacer()
 
+            if updater.readyVersion != nil {
+                Button {
+                    updater.restartNow()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Text("Restart to update")
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .cdButton(.primary)
+                .help(updater.summary)
+                .padding(.horizontal, 8)
+            }
+
             ProtectionPill()
                 .padding(.horizontal, 8)
             Button {
@@ -103,7 +120,7 @@ struct Sidebar: View {
             .help("The helper keeps protecting your Mac after you quit.")
             .padding(.horizontal, 8)
 
-            Text("App 1.0, helper \(guardian.installedVersion.map { "v\($0)" } ?? "not installed")")
+            Text("App \(updater.currentVersion), helper \(guardian.installedVersion.map { "v\($0)" } ?? "not installed")")
                 .font(Theme.font(11))
                 .foregroundStyle(Theme.textMuted)
                 .padding(.horizontal, 16)
