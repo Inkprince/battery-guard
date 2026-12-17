@@ -21,8 +21,14 @@ jobs:
       - name: Test activity export
         run: sh scripts/test-activity-export.sh
 
+      - name: Test updater
+        run: sh scripts/test-updater.sh
+
       - name: Build app
-        run: ./build.sh
+        run: |
+          # A tag such as v1.2.0 becomes the app's version, which the updater reads.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then export APP_VERSION="${GITHUB_REF_NAME#v}"; fi
+          ./build.sh
 
       - name: Package
         run: ditto -c -k --sequesterRsrc --keepParent "build/Battery Guard.app" Battery-Guard.zip
@@ -39,4 +45,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" Battery-Guard.zip \
             --title "Battery Guard ${GITHUB_REF_NAME#v}" \
-            --notes "Download Battery-Guard.zip, unzip it and move Battery Guard.app to /Applications. Requires macOS 14+ on Apple silicon. The app is not notarized: right-click it and choose Open the first time. See the README for details."
+            --notes "Download Battery-Guard.zip, unzip it and move Battery Guard.app to /Applications. Requires macOS 14+ on Apple silicon. The app is not notarized: right-click it and choose Open the first time. Already on 1.1.0 or later? Battery Guard downloads this update by itself and installs it the next time it restarts. See the README for details."

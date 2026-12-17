@@ -44,6 +44,8 @@ before the battery is empty also means you don't lose unsaved work to a sudden p
   with UTC timestamps, event types, and messages, newest first.
 - **Menu bar control.** Battery level, protection status, and the threshold slider in one click.
 - **Open at login.**
+- **Automatic updates.** New releases download in the background and install the next time you
+  restart the app. No need to delete it and download it again.
 
 | Countdown | Menu bar |
 | --- | --- |
@@ -69,6 +71,19 @@ before the battery is empty also means you don't lose unsaved work to a sudden p
    ```
 
 4. Open the app and click **Install helper**. macOS asks for your administrator password once.
+
+### Updates
+
+From version 1.1.0, Battery Guard keeps itself up to date. It checks the
+[latest release](https://github.com/Inkprince/battery-guard/releases/latest) when it opens and every
+six hours, downloads `Battery-Guard.zip` in the background, and checks the file against the SHA-256
+digest GitHub publishes for it, the bundle identifier, and the code signature. When you quit or
+restart the app, the new version replaces the old one in place; **Settings → App → Restart now**
+does it straight away. If the Mac shuts down first, the update installs the next time the app opens.
+
+This only works when the app is in `/Applications` or `~/Applications` and your account can write
+to it. Otherwise the Settings page links to the download. Turn it off with
+**Settings → App → Update automatically**. Version 1.0 has no updater, so install 1.1.0 by hand once.
 
 ## Build from source
 
@@ -119,6 +134,7 @@ only through files.
 | Settings | `/Library/Application Support/BatteryGuard/settings.conf` |
 | Countdown state | `/var/run/battery-guard.state` |
 | Log | `/var/log/battery-shutdown.log` |
+| Downloaded update, until it installs | `~/Library/Application Support/BatteryGuard/Update` |
 
 ### Project layout
 
@@ -130,6 +146,7 @@ Sources/              SwiftUI app
   CountdownPanel.swift    floating warning panel
   DashboardView.swift, SettingsView.swift, ActivityView.swift, RootView.swift, Theme.swift
   Snapshot.swift          renders every page to PNG (BatteryGuard --snapshot <dir>)
+  Updater.swift           checks GitHub releases, downloads, verifies and installs updates
 helper/               root launchd job and its install, stop and uninstall scripts
 scripts/make-icon.swift draws the app icon
 build.sh              builds the .app bundle
@@ -163,7 +180,15 @@ Issues and pull requests are welcome. If you change `helper/battery-shutdown.sh`
 `VERSION=` line so the app offers installed users an update.
 
 Run `sh scripts/test-activity-export.sh` to check the activity CSV format and escaping without
-installing or running the shutdown helper.
+installing or running the shutdown helper, and `sh scripts/test-updater.sh` to check version
+comparison, release parsing and the install script without the network.
+
+### Releasing
+
+Push a tag such as `v1.2.0`. The workflow stamps `1.2.0` into the app's `Info.plist`, builds it and
+publishes `Battery-Guard.zip` on the release. Installed copies pick it up on their own. Tags must
+be plain numbers (`v1.2.0`, not `v1.2.0-beta`), and each release must have a higher version than the
+last, or the updater ignores it.
 
 ## License
 

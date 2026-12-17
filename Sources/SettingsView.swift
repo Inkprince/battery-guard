@@ -1,7 +1,9 @@
+import AppKit
 import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var guardian: GuardController
+    @EnvironmentObject var updater: Updater
     @AppStorage("showMenuBarItem") var showMenuBarItem = true
 
     var body: some View {
@@ -81,6 +83,24 @@ struct SettingsView: View {
                     Divider().overlay(Theme.border)
                     SettingRow(label: "Show in menu bar", help: "Battery level and quick controls in the menu bar.") {
                         CDToggle(isOn: $showMenuBarItem)
+                    }
+                    Divider().overlay(Theme.border)
+                    SettingRow(label: "Update automatically",
+                               help: "Download new versions in the background. They install the next time Battery Guard restarts.") {
+                        CDToggle(isOn: $updater.automatic)
+                    }
+                    Divider().overlay(Theme.border)
+                    SettingRow(label: "Updates", help: updater.summary) {
+                        switch updater.state {
+                        case .ready:
+                            Button("Restart now") { updater.restartNow() }.cdButton(.primary)
+                        case .manual:
+                            Button("Download") { NSWorkspace.shared.open(Updater.releasesPage) }.cdButton(.primary)
+                        default:
+                            Button("Check now") { updater.check() }
+                                .cdButton()
+                                .disabled(updater.isBusy)
+                        }
                     }
                 }
             }

@@ -12,6 +12,7 @@ struct BatteryGuardApp: App {
             RootView()
                 .environmentObject(delegate.battery)
                 .environmentObject(delegate.guardian)
+                .environmentObject(delegate.updater)
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
@@ -21,6 +22,7 @@ struct BatteryGuardApp: App {
             MenuBarPanel()
                 .environmentObject(delegate.battery)
                 .environmentObject(delegate.guardian)
+                .environmentObject(delegate.updater)
         } label: {
             MenuBarLabel(battery: delegate.battery, guardian: delegate.guardian)
         }
@@ -32,14 +34,29 @@ struct BatteryGuardApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let battery = BatteryMonitor()
     let guardian = GuardController()
+    let updater = Updater()
     private var countdownPanel: CountdownPanelController?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // An update downloaded earlier that couldn't be installed when the app
+        // last quit (for example because the Mac shut down). Install it now and
+        // open the new version.
+        if snapshotDirectory() == nil, updater.installPendingUpdate(relaunch: true) {
+            exit(0)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let dir = snapshotDirectory() {
-            Snapshot.render(battery: battery, guardian: guardian, to: dir)
+            Snapshot.render(battery: battery, guardian: guardian, updater: updater, to: dir)
             exit(0)
         }
         countdownPanel = CountdownPanelController(guardian: guardian)
+        updater.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        updater.installPendingUpdate(relaunch: false)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -78,6 +95,7 @@ struct MenuBarLabel: View {
 struct MenuBarPanel: View {
     @EnvironmentObject var battery: BatteryMonitor
     @EnvironmentObject var guardian: GuardController
+    @EnvironmentObject var updater: Updater
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -118,6 +136,16 @@ struct MenuBarPanel: View {
                                                 set: { guardian.threshold = Int($0) }),
                                  range: 5...50)
                     }
+                }
+            }
+
+            if let version = updater.readyVersion {
+                HStack {
+                    Text("Version \(version) is ready")
+                        .font(Theme.font(12))
+                        .foregroundStyle(Theme.textSecondary)
+                    Spacer()
+                    Button("Restart to update") { updater.restartNow() }.cdButton(.primary)
                 }
             }
 

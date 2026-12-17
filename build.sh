@@ -1,5 +1,7 @@
 #!/bin/sh
 # Builds "Battery Guard.app" into build/. With --install, copies it to /Applications.
+# APP_VERSION=1.2.0 ./build.sh stamps that version into the app; releases set it
+# from the tag, and the updater compares it with the latest release.
 set -e
 cd "$(dirname "$0")"
 APP="build/Battery Guard.app"
@@ -11,6 +13,13 @@ swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14 \
   Sources/*.swift -o "$APP/Contents/MacOS/BatteryGuard"
 
 cp Info.plist "$APP/Contents/Info.plist"
+if [ -n "$APP_VERSION" ]; then
+  case "$APP_VERSION" in
+    *[!0-9.]* | .* | *. | *..*) echo "APP_VERSION must look like 1.2.0, got: $APP_VERSION" >&2; exit 1 ;;
+  esac
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" \
+    -c "Set :CFBundleVersion $APP_VERSION" "$APP/Contents/Info.plist"
+fi
 cp helper/battery-shutdown.sh helper/com.fluxydev.battery-shutdown.plist \
    helper/install.sh helper/stop.sh helper/uninstall.sh "$APP/Contents/Resources/helper/"
 
