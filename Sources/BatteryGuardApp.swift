@@ -165,7 +165,9 @@ struct MenuBarPanel: View {
             }
 
             if let weak = power.weak { WeakChargerBanner(weak: weak) }
-            if let runway = power.runway(limit: guardian.protecting ? guardian.threshold : 0), !runway.reachesGoal {
+            if power.goalMinute != nil, !battery.state.onBattery, battery.state != .noBattery {
+                UnplugForecast(compact: true)
+            } else if let runway = power.runway(limit: guardian.protecting ? guardian.threshold : 0), !runway.reachesGoal {
                 Text("The battery won't last until your time. It is \(formatMinutes(runway.missingMinutes)) short.")
                     .font(Theme.font(12)).foregroundStyle(Theme.warning)
             }

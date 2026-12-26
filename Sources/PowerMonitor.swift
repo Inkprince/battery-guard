@@ -113,6 +113,16 @@ final class PowerMonitor: ObservableObject {
         return BatteryGuard.runway(percent: battery.percent, limit: limit, capacityWh: capacity, loadWatts: loadWatts, goal: goal, now: Date())
     }
 
+    func unplugPlan(limit: Int) -> UnplugPlan? {
+        let now = Date()
+        guard !battery.state.onBattery, battery.state != .noBattery, let goalMinute,
+              let goal = nextOccurrence(ofMinute: goalMinute, after: now),
+              let capacity = battery.capacityWh else { return nil }
+        let plugOff = plugEnabled && plugOffShortcut != nil ? plugHigh : nil
+        return history.unplugPlan(percent: battery.percent, limit: limit, capacityWh: capacity,
+                                  charging: battery.state == .charging, plugOff: plugOff, goal: goal, now: now)
+    }
+
     /// What would help most. Only lists things that buy at least three minutes.
     func savers(_ runway: Runway, report: ResourceReport?) -> [PowerSaver] {
         guard let report else { return [] }
