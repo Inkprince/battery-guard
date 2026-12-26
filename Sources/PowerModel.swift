@@ -114,6 +114,69 @@ func nextOccurrence(ofMinute minute: Int, after now: Date, calendar: Calendar = 
     calendar.nextDate(after: now, matching: DateComponents(hour: minute / 60, minute: minute % 60), matchingPolicy: .nextTime)
 }
 
+/// The earliest time the Mac can leave the charger and still reach the goal.
+struct UnplugPlan {
+    enum Advice: Equatable {
+        case ready
+        case wait(until: Date, percent: Int)
+        case draining
+        case stayPluggedIn
+        case plugTurnsOff(at: Int)
+    }
+
+    let goal: Date
+    let ifUnpluggedNow: Runway
+    let chargeWatts: Double
+    let advice: Advice
+}
+
+extension PowerHistory {
+    func unplugPlan(percent: Int, limit: Int, capacityWh: Double, charging: Bool,
+                    plugOff: Int?, goal: Date, now: Date) -> UnplugPlan? {
+        // Never use the preceding battery session, a single spike, or pre-sleep data.
+        guard let last = readings.last, last.onAC,
+              let firstLoad = readings.first(where: { $0.systemWatts != nil }),
+              last.date.timeIntervalSince(firstLoad.date) >= 60,
+              (0...Self.longestGap).contains(now.timeIntervalSince(last.date)),
+              last.systemWatts != nil, let load = averageLoad, load.isFinite,
+              let net = averageBattery, net.isFinite, capacityWh.isFinite,
+              (0...100).contains(percent), (0...50).contains(limit),
+              let current = runway(percent: percent, limit: limit, capacityWh: capacityWh,
+                                   loadWatts: load, goal: goal, now: now) else { return nil }
+
+        // The adapter also powers the Mac. Only net power into the battery counts.
+        let rate = charging && last.batteryWatts > 0 ? max(0, net) : 0
+        func plan(_ advice: UnplugPlan.Advice) -> UnplugPlan {
+            UnplugPlan(goal: goal, ifUnpluggedNow: current, chargeWatts: rate, advice: advice)
+        }
+        if current.reachesGoal { return plan(.ready) }
+        if last.batteryWatts < 0 || net < 0 { return plan(.draining) }
+
+        // Each hour on AC adds 'rate' Wh and removes 'load' Wh from the trip.
+        // Keep a negative balance below the reserve. Even a full battery can
+        // only cover the last 'fullHours' of a long trip.
+        let whPerPoint = capacityWh / 100
+        let available = Double(percent - limit) * whPerPoint
+        let fullHours = Double(100 - limit) * whPerPoint / load
+        let deficit = load * current.goalHours - available
+        let waitHours = max(deficit / (load + rate), current.goalHours - fullHours)
+        func projectedPercent(after hours: Double) -> Double {
+            min(100, Double(percent) + rate * hours / whPerPoint)
+        }
+        if let plugOff, percent >= plugOff || projectedPercent(after: waitHours) > Double(plugOff) {
+            return plan(.plugTurnsOff(at: plugOff))
+        }
+
+        // Round up to the next clock minute so we never suggest leaving early.
+        let departure = now.addingTimeInterval(waitHours * 3600)
+        let minute = (departure.timeIntervalSinceReferenceDate / 60).rounded(.up)
+        let until = Date(timeIntervalSinceReferenceDate: minute * 60)
+        guard until < goal else { return plan(.stayPluggedIn) }
+        let projected = projectedPercent(after: until.timeIntervalSince(now) / 3600)
+        return plan(.wait(until: until, percent: min(plugOff ?? 100, Int(projected.rounded()))))
+    }
+}
+
 // MARK: - Sleep
 
 struct SleepReport: Codable, Equatable {

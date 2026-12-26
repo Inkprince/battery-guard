@@ -18,7 +18,7 @@ enum PowerModelTests {
     }
 
     static func main() {
-        charger(); lastUntil(); sleep(); plug(); health(); commands(); jobs()
+        charger(); lastUntil(); unplug(); sleep(); plug(); health(); commands(); jobs()
         print("Power tests passed (\(checks) checks)")
     }
 
@@ -54,6 +54,42 @@ enum PowerModelTests {
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let next = nextOccurrence(ofMinute: 0, after: t0, calendar: calendar)!
         expect(next > t0 && next.timeIntervalSince(t0) <= 86400 && calendar.component(.hour, from: next) == 0, "midnight is tomorrow")
+    }
+
+    static func unplug() {
+        let now = t0 + 60
+        let ac = history(3, onAC: true, battery: 24, load: 12, adapter: 96)
+        func advice(_ readings: PowerHistory, percent: Int = 40, limit: Int = 20,
+                    charging: Bool = true, plugOff: Int? = nil, minutes: Double = 150,
+                    at date: Date? = nil, capacity: Double = 60) -> UnplugPlan.Advice? {
+            let start = date ?? now
+            return readings.unplugPlan(percent: percent, limit: limit, capacityWh: capacity, charging: charging,
+                                       plugOff: plugOff, goal: start + minutes * 60, now: start)?.advice
+        }
+
+        // 12 Wh usable now. In 30 minutes the battery gains 12 Wh and
+        // the remaining two hours need 24 Wh, regardless of adapter rating.
+        expect(advice(ac) == .wait(until: now + 1800, percent: 60), "charging and a shorter trip both help")
+        expect(advice(ac, minutes: 60) == .ready, "exactly enough with the reserve")
+        expect(advice(ac, limit: 0, minutes: 120) == .ready, "no reserve when protection is off")
+        expect(advice(ac, percent: 10) == .wait(until: now + 3600, percent: 50), "recover the reserve first")
+        expect(advice(ac, minutes: 360) == .wait(until: now + 7200, percent: 100), "at most four hours at full charge")
+        expect(advice(ac, charging: false) == .wait(until: now + 5400, percent: 40), "ignore old charge rates during a hold")
+        expect(advice(ac, percent: 20, charging: false) == .stayPluggedIn, "nothing above the limit")
+        expect(advice(ac, at: now + 1) == .wait(until: now + 1860, percent: 61), "never round departure down")
+        expect(advice(ac, plugOff: 80, minutes: 300) == .plugTurnsOff(at: 80), "plug would cut charging short")
+        expect(advice(ac, plugOff: 80) == advice(ac), "enough before the plug switches off")
+        let drain = history(3, onAC: true, battery: -4, load: 12)
+        expect(advice(drain) == .draining, "no departure time on a draining charger")
+        expect(advice(drain, minutes: 30) == .ready, "can already leave despite weak charger")
+        expect(advice(ac, minutes: 0) == nil && advice(ac, capacity: 0) == nil, "invalid goal or capacity")
+        expect(advice(ac, at: now + 180) == nil, "no stale estimate after sleep")
+        expect(advice(history(2, onAC: true, battery: 24, load: 12)) == nil, "wait for a minute of readings")
+        expect(advice(history(3, onAC: true, battery: 24, load: nil)) == nil, "missing system load")
+        var sparse = history(2, onAC: true, battery: 24, load: nil)
+        sparse.add(PowerReading(date: now, onAC: true, batteryWatts: 24, systemWatts: 12, adapterWatts: nil))
+        expect(advice(sparse) == nil, "a single system load sample is not a trend")
+        expect(advice(history(3, onAC: false, battery: -12, load: 12)) == nil, "only on AC")
     }
 
     static func sleep() {

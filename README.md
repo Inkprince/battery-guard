@@ -61,6 +61,9 @@ to quit before the shutdown, so you get the chance to save.
 
 - **Last until.** Pick a time, and see whether the battery gets there, what the Mac may use until then,
   and how many minutes you gain by stopping each app.
+- **Ready to unplug.** Set **Power → Last until** while plugged in. The Power page and menu bar
+  show when you can unplug and roughly how much charge you'll have then. If your smart plug
+  would switch off too soon, you'll see a warning.
 - **Jobs.** `bguard run` tells long work to save and stop before the battery runs low. See
   [Jobs that survive a low battery](#jobs-that-survive-a-low-battery).
 - **While it slept.** How much battery each sleep cost, and what kept waking the Mac.
@@ -185,6 +188,19 @@ battery, so the helper plans a wakeup with `pmset schedule` for when the level c
 If you turned on the before-shutdown script, the helper runs it after the apps have closed and then checks
 the battery once more. The script runs as you, not as root, and the shutdown goes ahead when it fails
 or passes its time limit.
+
+### When can I unplug?
+
+After a minute of readings on the charger, Battery Guard uses recent power use and the net
+charge going into the battery to estimate when you can leave. For example, suppose you have
+one hour of usable charge and need to last another 2½ hours. If the battery gains two hours
+of use per hour on the charger, you can leave in about 30 minutes. By then you'll have two
+hours of charge and two hours left to cover.
+
+The estimate keeps your shutdown level in reserve when protection is enabled, even during
+a snooze. It adjusts as your workload and charging speed change. If charging pauses, it
+assumes the level will hold. A draining charger or missing power readings can prevent a
+forecast. The estimate never changes your smart plug or shutdown settings.
 
 ### What Battery Guard remembers
 

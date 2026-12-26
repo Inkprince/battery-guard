@@ -69,7 +69,7 @@ private struct LastUntilCard: View {
     private var limit: Int { guardian.protecting ? guardian.threshold : 0 }
 
     var body: some View {
-        Surface(title: "Last until", subtitle: "Pick a time, and see if the battery gets there at the power the Mac used in the last 10 minutes.") {
+        Surface(title: "Last until", subtitle: "Pick a time to see when you can unplug or how to make the battery last.") {
             VStack(alignment: .leading, spacing: 14) {
                 if let minute = power.goalMinute {
                     HStack(spacing: 8) {
@@ -96,7 +96,7 @@ private struct LastUntilCard: View {
 
     @ViewBuilder private var result: some View {
         if !battery.state.onBattery {
-            Text("Plugged in. The estimate starts when you unplug.").font(Theme.font(13)).foregroundStyle(Theme.textSecondary)
+            UnplugForecast()
         } else if let runway = power.runway(limit: limit) {
             HStack(spacing: 8) {
                 StatusDot(color: runway.reachesGoal ? Theme.success : Theme.warning)
@@ -130,6 +130,72 @@ private struct LastUntilCard: View {
     private func clock(_ minute: Int) -> String {
         let date = Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: Date()) ?? Date()
         return date.formatted(date: .omitted, time: .shortened)
+    }
+}
+
+/// The menu and Power page share the same recommendation. The clock matters
+/// even when the Mac is fully charged and the readings don't change.
+struct UnplugForecast: View {
+    @EnvironmentObject var battery: BatteryMonitor
+    @EnvironmentObject var guardian: GuardController
+    @EnvironmentObject var power: PowerMonitor
+    var compact = false
+
+    // A temporary snooze may expire while away from the charger.
+    private var reserve: Int { guardian.helperStatus == .running && guardian.enabled ? guardian.threshold : 0 }
+
+    var body: some View {
+        TimelineView(.everyMinute) { _ in
+            if let plan = power.unplugPlan(limit: reserve) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: plan.advice == .ready ? "checkmark.circle.fill" : "clock")
+                            .foregroundStyle(plan.advice == .ready ? Theme.success : Theme.accent)
+                        Text(summary(plan)).font(Theme.font(compact ? 12 : 13, .medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !compact {
+                        let current = plan.ifUnpluggedNow
+                        HStack(spacing: 12) {
+                            StatTile(label: "If you unplug now", value: formatMinutes(Int(current.hours * 60)),
+                                     detail: reserve > 0 ? "until \(reserve)%" : "until empty")
+                            StatTile(label: "Using now", value: String(format: "%.1f W", current.loadWatts),
+                                     detail: "recent average")
+                            StatTile(label: "To leave now", value: String(format: "%.1f W", current.budgetWatts),
+                                     detail: "maximum average")
+                        }
+                        Text(detail(plan)).font(Theme.font(12)).foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else if !compact {
+                Text(battery.state == .noBattery ? "No battery found." :
+                     "Waiting for a minute of power readings. Some Macs don’t report power use while plugged in.")
+                    .font(Theme.font(13)).foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func summary(_ plan: UnplugPlan) -> String {
+        func clock(_ date: Date) -> String {
+            let time = date.formatted(date: .omitted, time: .shortened)
+            return Calendar.current.isDateInTomorrow(date) ? "\(time) tomorrow" : time
+        }
+        let goal = clock(plan.goal)
+        switch plan.advice {
+        case .ready: return "Ready to unplug. The battery should last until \(goal)."
+        case .wait(let until, let percent): return "Unplug around \(clock(until)) at about \(percent)% to last until \(goal)."
+        case .draining: return "The battery is losing charge. Check the charger or reduce power use to reach \(goal)."
+        case .stayPluggedIn: return "Plan to stay plugged in until \(goal) at this rate."
+        case .plugTurnsOff(let level): return "Your smart plug switches off at \(level)%, too early to reach \(goal) at this rate."
+        }
+    }
+
+    private func detail(_ plan: UnplugPlan) -> String {
+        if plan.advice == .draining { return "Waiting for the battery to stop draining before estimating a departure time." }
+        if plan.chargeWatts == 0 { return "Assumes the battery stays at its current level while plugged in." }
+        return String(format: "Charging at %.1f W. The estimate can change as charging slows or your workload changes.", plan.chargeWatts)
     }
 }
 
